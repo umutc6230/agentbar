@@ -44,6 +44,10 @@ services and WSL. A row opens a side card next to the panel.
   to `~/.claude/settings.json` (Notification, UserPromptSubmit, Stop, SessionEnd), keeps your own hooks and
   writes a `.agentbar.bak` backup. Never on every tool call, so it does not slow Claude down. Remove with
   Details > Remove hook or `--uninstall-hook`.
+- **Temporary files.** Details > Temporary files: old Playwright / Puppeteer browser profiles, npx caches and
+  folders you add in Settings. Only folders unchanged for 24 h and used by no running process are listed; links
+  (junctions, symlinks) and git repositories are never touched. The ones you pick go to the **Recycle Bin**
+  (never deleted permanently), each checked again right before it moves.
 - **GPU.** Per-process GPU % and dedicated VRAM from the counters Task Manager uses.
 - **Stay awake (optional).** Blocks sleep only while an agent is working; released when it stops or AgentBar quits.
 - **Your own agents.** Details > Settings: `aider.exe=Aider, goose.exe=Goose`. Built-in agents cannot be overridden.

@@ -12,7 +12,7 @@ namespace AgentBar;
 /// never in a system dialog.
 public sealed class FlyoutWindow : CardWindow
 {
-    public enum Page { Agent, Residues, Services, Details, Idle }
+    public enum Page { Agent, Residues, Services, Details, Idle, Temp }
 
     enum Stage { None, Confirm, Running, NeedsForce, ConfirmForce, Done }
 
@@ -49,7 +49,8 @@ public sealed class FlyoutWindow : CardWindow
     }
 
     /// True while a confirmation is waiting: the panel must stay open.
-    public bool Holding => IsVisible && (stage is Stage.Confirm or Stage.ConfirmForce or Stage.Running or Stage.NeedsForce || bulk is Bulk.Confirm or Bulk.Running);
+    public bool Holding => IsVisible && (stage is Stage.Confirm or Stage.ConfirmForce or Stage.Running or Stage.NeedsForce || bulk is Bulk.Confirm or Bulk.Running
+        || temp is TempStage.Confirm or TempStage.Running or TempStage.Scanning);
 
     public void Open(Page p, string? agentId)
     {
@@ -64,6 +65,7 @@ public sealed class FlyoutWindow : CardWindow
         bulk = Bulk.None;
         bulkSkip.Clear();
         bulkOutcome = null;
+        if (p == Page.Temp && temp is not TempStage.Running) temp = TempStage.None;
         if (p == Page.Idle && watcher.Last is { } s0)
             foreach (var s in PanelRows.BulkIdle(s0, watcher.IdleFor, watcher.HookFor).Where(s => !PanelRows.PreSelected(watcher.IdleFor(s.Key))))
                 bulkSkip.Add(s.Key);   // idle for under 30 min: listed, not ticked
@@ -120,6 +122,7 @@ public sealed class FlyoutWindow : CardWindow
             Page.Residues => L.T("Kalıntı adayları", "Leftover candidates"),
             Page.Services => L.T("Servisler ve portlar", "Services and ports"),
             Page.Idle => L.T("Boştaki oturumlar", "Idle sessions"),
+            Page.Temp => L.T("Geçici dosyalar", "Temporary files"),
             _ => L.T("Ayrıntılar", "Details"),
         };
         var head = new Grid { Margin = new Thickness(12, 8, 8, 7) };
@@ -142,6 +145,7 @@ public sealed class FlyoutWindow : CardWindow
                 case Page.Residues: ResiduePage(scan, content); break;
                 case Page.Services: ServicePage(scan, content); break;
                 case Page.Idle: IdlePage(scan, content); break;
+                case Page.Temp: TempPage(content); break;
                 default: DetailsPage(content); break;
             }
         }
@@ -546,6 +550,131 @@ public sealed class FlyoutWindow : CardWindow
         }));
     }
 
+    // MARK: temporary files
+
+    enum TempStage { None, Scanning, List, Confirm, Running, Done }
+    TempStage temp;
+    List<TempCandidate> tempFound = [];
+    HashSet<string> tempInUse = [];
+    readonly HashSet<string> tempSkip = [];
+    string? tempOutcome;
+
+    void TempPage(StackPanel into)
+    {
+        into.Children.Add(Note(L.T("Ajanların geride bıraktığı eski geçici klasörler: Playwright/Puppeteer tarayıcı profilleri, npx önbellekleri ve Ayarlar'da eklediğin klasörler. 24 saattir değişmeyen, hiçbir çalışan sürecin kullanmadığı klasörler listelenir. Seçtiklerin Geri Dönüşüm Kutusu'na taşınır; kalıcı silme yok.",
+            "Old temporary folders agents leave behind: Playwright/Puppeteer browser profiles, npx caches and folders you add in Settings. Only folders unchanged for 24 h and used by no running process are listed. The ones you pick go to the Recycle Bin; nothing is deleted permanently."), Theme.Tertiary, 11));
+        if (temp is TempStage.None)
+        {
+            into.Children.Add(Button(L.T("Tara", "Scan"), ScanTemp, Theme.Accent).With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(6, 2, 0, 0); }));
+            return;
+        }
+        if (temp is TempStage.Scanning) { into.Children.Add(Note(L.T("Taranıyor...", "Scanning..."))); return; }
+        if (tempFound.Count == 0 && temp != TempStage.Done) { into.Children.Add(Note(L.T("Temizlenecek eski geçici klasör yok.", "No old temporary folders to clean."))); return; }
+
+        foreach (var g in tempFound.GroupBy(c => c.Rule))
+        {
+            var chosenInGroup = g.Count(c => !tempSkip.Contains(c.Path));
+            var all = chosenInGroup == g.Count();
+            var head = new Grid { Margin = new Thickness(12, 5, 12, 1), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.ColumnDefinitions.Add(new ColumnDefinition());
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.Children.Add(Theme.Text(all ? "☑" : chosenInGroup == 0 ? "☐" : "◩", 14, chosenInGroup > 0 ? Theme.Hot : Theme.Secondary).With(t => t.Margin = new Thickness(0, -1, 8, 0)));
+            var name = Theme.Text(L.T($"{g.Key} · {g.Count()} klasör", $"{g.Key} · {g.Count()} folders"), 12, Theme.Primary, FontWeights.SemiBold);
+            Grid.SetColumn(name, 1);
+            head.Children.Add(name);
+            var size = Theme.Text(L.Bytes(g.Sum(c => c.Bytes)) + (g.Any(c => c.Truncated) ? "+" : ""), 12, Theme.Primary);
+            Grid.SetColumn(size, 2);
+            head.Children.Add(size);
+            if (temp is TempStage.List or TempStage.Confirm)
+                head.MouseLeftButtonUp += (_, _) =>
+                {
+                    foreach (var c in g) { if (all) tempSkip.Add(c.Path); else tempSkip.Remove(c.Path); }
+                    Render();
+                };
+            into.Children.Add(head);
+            var oldest = g.Min(c => c.NewestUtc);
+            into.Children.Add(Theme.Text(L.T($"{System.IO.Path.GetDirectoryName(g.First().Path)} · en eskisi {PanelRows.Age(DateTime.UtcNow - oldest)} önce",
+                $"{System.IO.Path.GetDirectoryName(g.First().Path)} · oldest {PanelRows.Age(DateTime.UtcNow - oldest)} ago"), 10.5, Theme.Tertiary)
+                .With(t => { t.Margin = new Thickness(34, 0, 12, 2); t.TextTrimming = TextTrimming.CharacterEllipsis; }));
+        }
+
+        var chosen = tempFound.Where(c => !tempSkip.Contains(c.Path)).ToList();
+        var box = new StackPanel { Margin = new Thickness(12, 6, 12, 2) };
+        switch (temp)
+        {
+            case TempStage.Running:
+                box.Children.Add(Theme.Text(L.T("Geri Dönüşüm Kutusu'na taşınıyor...", "Moving to the Recycle Bin..."), 12, Theme.Secondary));
+                break;
+            case TempStage.Done:
+                box.Children.Add(Theme.Text(tempOutcome ?? "", 12, Theme.Primary).With(t => t.TextWrapping = TextWrapping.Wrap));
+                box.Children.Add(Button(L.T("Yeniden tara", "Scan again"), ScanTemp, Theme.Accent).With(b => b.HorizontalAlignment = HorizontalAlignment.Right));
+                break;
+            case TempStage.Confirm:
+                box.Children.Add(Theme.Text(L.T($"{chosen.Count} klasör ({L.Bytes(chosen.Sum(c => c.Bytes))}) Geri Dönüşüm Kutusu'na taşınacak. Her biri taşınmadan hemen önce yeniden kontrol edilir; oradan geri alabilirsin.",
+                    $"{chosen.Count} folders ({L.Bytes(chosen.Sum(c => c.Bytes))}) go to the Recycle Bin. Each is checked again right before; you can restore them from there."), 11.5, Theme.Warn)
+                    .With(t => t.TextWrapping = TextWrapping.Wrap));
+                var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, -6, 0) };
+                btns.Children.Add(Button(L.T("Vazgeç", "Cancel"), () => { temp = TempStage.List; Render(); }));
+                btns.Children.Add(Button(L.T("Taşı", "Move"), () => RunTemp(chosen), Theme.Hot, chosen.Count > 0));
+                box.Children.Add(btns);
+                break;
+            default:
+                box.Children.Add(Button(L.T($"Seçili {chosen.Count} klasörü temizle...", $"Clean {chosen.Count} selected..."), () => { temp = TempStage.Confirm; Render(); },
+                    Theme.Hot, chosen.Count > 0).With(b => { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 0, -6, 0); }));
+                break;
+        }
+        into.Children.Add(box);
+    }
+
+    void ScanTemp()
+    {
+        temp = TempStage.Scanning;
+        tempSkip.Clear();
+        Render();
+        var scan = watcher.Last;
+        var folders = watcher.Settings.TempFolders ?? [];
+        Task.Run(() =>
+        {
+            var inUse = Cleanup.PathsInUse(scan?.All ?? Processes.Snapshot());
+            var found = Cleanup.Find([.. Cleanup.BuiltinRules(), .. Cleanup.UserRules(folders)], inUse, DateTime.UtcNow);
+            return (inUse, found);
+        }).ContinueWith(t => Dispatcher.Invoke(() =>
+        {
+            (tempInUse, tempFound) = t.IsFaulted ? ([], []) : t.Result;
+            temp = TempStage.List;
+            Render();
+        }));
+    }
+
+    void RunTemp(List<TempCandidate> chosen)
+    {
+        temp = TempStage.Running;
+        Render();
+        Task.Run(() =>
+        {
+            // processes may have started since the scan: look again before moving anything
+            var inUse = Cleanup.PathsInUse(Processes.Snapshot());
+            int ok = 0;
+            long freed = 0;
+            var why = new List<string>();
+            foreach (var c in chosen)
+            {
+                if (Cleanup.Recycle(c, inUse) is { } err) why.Add(err);
+                else { ok++; freed += c.Bytes; }
+            }
+            return (ok, freed, why);
+        }).ContinueWith(t => Dispatcher.Invoke(() =>
+        {
+            var (ok, freed, why) = t.IsFaulted ? (0, 0L, [t.Exception?.GetBaseException().Message ?? ""]) : t.Result;
+            tempOutcome = L.T($"✓ {ok} klasör Geri Dönüşüm Kutusu'na taşındı ({L.Bytes(freed)})", $"✓ {ok} folders moved to the Recycle Bin ({L.Bytes(freed)})")
+                + (why.Count > 0 ? "\n" + string.Join("\n", why.GroupBy(w => w).Select(g => $"{g.Count()} × {g.Key}")) : "");
+            tempFound = tempFound.Where(c => System.IO.Directory.Exists(c.Path)).ToList();
+            temp = TempStage.Done;
+            Render();
+        }));
+    }
+
     // MARK: details
 
     /// A text box in a never-activated window: activates it while editing, saves when focus leaves.
@@ -574,6 +703,7 @@ public sealed class FlyoutWindow : CardWindow
             into.Children.Add(Theme.Text($"{e.AtUtc.ToLocalTime():dd.MM HH:mm}  {e.Image} {e.Pid}  {e.Result}", 11, e.Result == "Success" ? Theme.Secondary : Theme.Warn)
                 .With(t => { t.Margin = new Thickness(12, 1, 12, 1); t.ToolTip = e.Detail; t.TextTrimming = TextTrimming.CharacterEllipsis; }));
         var acts = new WrapPanel { Margin = new Thickness(6, 4, 6, 0) };
+        acts.Children.Add(Button(L.T("Geçici dosyalar...", "Temporary files..."), () => Open(Page.Temp, null), Theme.Accent));
         acts.Children.Add(Button(L.T("JSON aktar", "Export JSON"), () => { outcome = Export.Write(watcher, json: true); Render(); }, Theme.Accent));
         acts.Children.Add(Button(L.T("CSV aktar", "Export CSV"), () => { outcome = Export.Write(watcher, json: false); Render(); }, Theme.Accent));
         acts.Children.Add(Button(L.T("Kayıt klasörü", "Log folder"), () =>
@@ -630,6 +760,11 @@ public sealed class FlyoutWindow : CardWindow
             .With(t => { t.Margin = new Thickness(12, 6, 12, 2); t.TextWrapping = TextWrapping.Wrap; }));
         into.Children.Add(EditBox(string.Join(", ", watcher.Settings.CustomAgents ?? []), text =>
             watcher.Settings = watcher.Settings with { CustomAgents = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList() }));
+
+        into.Children.Add(Theme.Text(L.T("Geçici dosya temizliğine eklenecek klasörler (virgülle; ör. C:\\tmp\\agent-runs):", "Extra folders for temporary-file cleanup (comma separated):"), 11, Theme.Secondary)
+            .With(t => { t.Margin = new Thickness(12, 6, 12, 2); t.TextWrapping = TextWrapping.Wrap; }));
+        into.Children.Add(EditBox(string.Join(", ", watcher.Settings.TempFolders ?? []), text =>
+            watcher.Settings = watcher.Settings with { TempFolders = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList() }));
 
         var wsl = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
         wsl.Children.Add(Theme.Text(L.T("WSL içindeki ajanları göster", "Show agents inside WSL"), 11.5, Theme.Primary));

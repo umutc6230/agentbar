@@ -109,6 +109,11 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
   PowerSetRequest SystemRequired, bitince birak), Gpu.cs (PDH: GPU Engine Utilization + GPU Process Memory
   Dedicated, pid bazli; oturum etiketi ve servis satiri). Atlananlar: Codex notify (yalniz tur bitti), managed
   launch, dosya temizligi, AI aciklama.
+- [x] Gecici dosya temizligi (kullanici 2026-11-30, test 124/124, junction/geri donusum testli): Cleanup.cs. Kurallar: %TEMP%\playwright*, %TEMP%\puppeteer*,
+  %LOCALAPPDATA%\npm-cache\_npx\* + kullanicinin ekledigi klasorler. Aday: en yeni dosyasi 24 sa'ten eski.
+  Atla: calisan surec kullaniyor (yol/komut satiri, bellekte), reparse point, .git, kok disina cikan final yol.
+  Silme: yalniz Geri Donusum Kutusu (SHFileOperation FOF_ALLOWUNDO, dialog yok), oncesinde yeniden dogrula,
+  audit. UI: Ayrintilar > Gecici dosyalar karti (sec + tek onay). Olcum: playwright* 1218 klasor (390 eski).
 - Calisan surec: kurulu AgentBar.exe acik; derlemeden once Stop-Process -Name AgentBar.
 
 ## Acik sorunlar
