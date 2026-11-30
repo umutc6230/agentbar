@@ -99,6 +99,7 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
   bekliyor" CPU geri gelince kalkar), HookInstaller (Ayrintilar > Hook'u kur/kaldir, yedek .agentbar.bak),
   seritte turuncu nokta + bildirim, proje etiketi, ayni projede N oturum uyarisi, JSON/CSV disa aktar
   (Belgeler\AgentBar), kullanici ajan kurallari (imaj=Ad), "One getir", WSL (istege bagli, salt okunur).
+  2026-11-30: kullanici bostaki Claude masaustu oturumlarini toplu kapatti, CALISTI (claude.exe adla korunma hatasi 920c93a ile duzeldi). Hook kullanicinin settings.json'ina kuruldu (yedek .agentbar.bak), test olayiyla dogrulandi.
   Bostaki oturumlari kapat satiri artik hep gorunur; 5+ dk bostakiler listelenir, 30+ dk isaretli gelir.
   Aktiflik yalniz gercek CPU ile isaretlenir (acilista herkes "calisiyor" gorunme hatasi duzeldi).
   DOGRULANMADI: hook uctan uca (kullanicinin settings.json'una kurulmadi; kullanici Ayrintilar'dan kurar),
