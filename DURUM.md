@@ -8,7 +8,9 @@ adaylarini gorev cubugundaki seritten gosteren denetleyici. Arayuz LimitBar (pro
 kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PRD.md.
 
 ## Calistir / test
-- Henuz kod yok. M0 hedefi: `AgentBar.exe --probe` (JSON).
+- `dotnet build -c Release` / `dotnet test -c Release --no-build`
+- `src\AgentBar\bin\Release\net8.0-windows\AgentBar.exe --version` (simdilik yalniz --version/--help)
+- M0 hedefi: `AgentBar.exe --probe` (JSON).
 
 ## Asama
 - [x] PRD v2.0 yazildi (Desktop\AgentWatch_PRD.md v1.0 incelendi, bar arayuzune cevrildi)
@@ -19,14 +21,19 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
 - [ ] Kalan acik madde: Codex/OpenCode/Gemini hook yuzeylerinin resmi belgeden dogrulanmasi (M5 oncesi)
 - [x] git init + GitHub private repo umutc6230/agentbar (commit e-postasi noreply, repo-yerel ayar)
 - [ ] THIRD_PARTY_NOTICES.md: LimitBar kodu ilk kopyalandiginda (AB-009) eklenecek
-- [ ] M0 toplayici (AB-001..AB-008)
+- [x] AB-001 iskelet: AgentBar.sln, src/AgentBar (WinExe WPF, Program: --version/--help), tests/AgentBar.Tests
+  (xUnit, 2 test), app.manifest + Program.Out LimitBar'dan, THIRD_PARTY_NOTICES.md, ci.yml (build+test).
+  Yerelde build 0 uyari, test 2/2. Tek ornek mutex ve release job'u serit/paketleme ile (M1, AB-015) gelecek.
+- [ ] Uygulama ikonu yok (app-icon-design skill'i ile, M1'de)
+- [ ] M0 toplayici (AB-002..AB-008)
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
 
 ## Siradaki adim
-- AB-001: sln + WPF exe + xUnit + CI (LimitBar workflow'undan uyarla).
+- AB-002: `ProcInfo` + `NtQuerySystemInformation(SystemProcessInformation)` toplayici; PID+ctime testleri,
+  500 surecte tarama < 50 ms (PRD 7.1, 15.1).
 
 ## Dokunulmayacak kararlar
 - Onaysiz surec kapatma yok; hard guard'lar ayarlardan gevsetilemez.

@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{9EF02F55-6B6F-438A-B189-C0E07D3F6F06}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentBar", "src\AgentBar\AgentBar.csproj", "{19CD77FF-FA98-400A-91B5-33D2967B2360}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{EF939D51-07B1-41CD-AF28-2914B6CF6F02}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AgentBar.Tests", "tests\AgentBar.Tests\AgentBar.Tests.csproj", "{46032730-B748-45FB-A871-EF73E7B58BE3}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{19CD77FF-FA98-400A-91B5-33D2967B2360}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{19CD77FF-FA98-400A-91B5-33D2967B2360}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{19CD77FF-FA98-400A-91B5-33D2967B2360}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{19CD77FF-FA98-400A-91B5-33D2967B2360}.Release|Any CPU.Build.0 = Release|Any CPU
+		{46032730-B748-45FB-A871-EF73E7B58BE3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{46032730-B748-45FB-A871-EF73E7B58BE3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{46032730-B748-45FB-A871-EF73E7B58BE3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{46032730-B748-45FB-A871-EF73E7B58BE3}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{19CD77FF-FA98-400A-91B5-33D2967B2360} = {9EF02F55-6B6F-438A-B189-C0E07D3F6F06}
+		{46032730-B748-45FB-A871-EF73E7B58BE3} = {EF939D51-07B1-41CD-AF28-2914B6CF6F02}
+	EndGlobalSection
+EndGlobal
