@@ -53,3 +53,33 @@ public class StripModelTests
     [InlineData(12L << 30, "12G")]
     public void BytesAreShort(long bytes, string expected) => Assert.Equal(expected, L.Bytes(bytes));
 }
+
+public class TagTests
+{
+    const long GiB = 1L << 30;
+
+    static SessionView S(double? cpu, long bytes, params PortView[] ports) =>
+        new("k", "claude-code", "Claude Code", AgentKind.Agent, false, 1, DateTime.UtcNow, null, cpu, bytes, 0, [], ports);
+
+    [Fact]
+    public void BusySessionWarnsAboutUnsavedWork()
+    {
+        var tags = PanelRows.Tags(S(12, GiB), TimeSpan.Zero);
+        Assert.Equal(Severity.Danger, tags[0].Sev);
+    }
+
+    [Fact]
+    public void IdleBigSessionWithAnOpenPortGetsItsTags()
+    {
+        var tags = PanelRows.Tags(S(0, 2 * GiB, new PortView("tcp", "0.0.0.0", 8080, AddressClass.Any, 1), new PortView("tcp", "127.0.0.1", 5173, AddressClass.Loopback, 1)),
+            TimeSpan.FromMinutes(20));
+        Assert.DoesNotContain(tags, t => t.Sev == Severity.Danger);
+        Assert.Equal(2, tags.Count(t => t.Sev == Severity.Warn));   // network port, high memory
+        Assert.Contains(tags, t => t.Text == ":5173");
+        Assert.Equal(4, tags.Count);                                   // + idle
+    }
+
+    [Fact]
+    public void UnknownIdleTimeAddsNoIdleTag() =>
+        Assert.Empty(PanelRows.Tags(S(0, GiB), null));
+}

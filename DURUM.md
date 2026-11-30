@@ -72,32 +72,30 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   servisler, dinleyen portlar, alt satir: girişte baslat + cik), src/AgentBar/PanelRows.cs (agac sirasi ve
   derinlik, testli), StripWindow: hover 150 ms / ayrilinca 250 ms / tikla-sabitle / disari tikla (LimitBar
   Track). Panel acikken Watcher.Interval 2 sn. Dogrulama: test + MSIX disi + panel ekran goruntusu.
-- [ ] AB-011 kalinti: Residues.cs (ResidueTracker: oturum kokunun cikisini gorur, 60 sn sonra o oturumda
-  goruldugu halde yasayan surecleri aday yapar; puan: canli kok altinda gorulmus +50, yetim +15, port +10,
-  ImageOnly -20, paylasim -50), seritte turuncu sayi, Toast.cs bildirim karti (dedup, 10 dk bekleme).
-- [ ] AB-012/013 mudahale: Guard.cs (hard guard), Actions.cs (Plan 60 sn TTL, Execute: kimlik + guard yeniden
-  dogrulama, once audit yaz yoksa engelle, WM_CLOSE / --ctrl-c yardimcisi (konsol paylasiliyorsa iptal) /
-  ikinci onayla TerminateProcess alttan uste), Audit.cs (audit.jsonl, 30 gun).
-- [ ] Panel ici onay gorunumu (Esc = Vazgec, varsayilan odak Vazgec, geri sayim).
-- [ ] AB-014 DetailsWindow (Oturumlar, Kalintilar, Portlar, Etkinlik + disa aktar/sil, Ayarlar, Hakkinda),
-  Settings.cs (settings.json), state.json (oturum tepe bellegi -> kapasite).
-- [ ] AB-015 publish (fd + standalone), %LOCALAPPDATA%\Programs\AgentBar'a MSIX disindan kurulum ve deneme,
-  README kurulum/guvenlik/kaldirma, ci.yml release job, push.
-- Kullanici 2026-11-30: "uygulamanin tamamini yap, her adimda sorma". Her adim commit, sonda push.
+- [x] AB-011 kalinti (Residues.cs; puan: canli kok altinda gorulmus 50 + yetim 15 + port 10, ImageOnly -20),
+  seritte turuncu halka + sayi, ToastWindow (yeni aday, 10 dk bekleme).
+- [x] AB-012/013 Actions.cs: Guard (hard guard), Plan (60 sn), Execute (kimlik+guard yeniden, once audit,
+  WM_CLOSE / --ctrl-c yardimcisi, ikinci onayla Terminate), Audit (jsonl, 30 gun, fail-closed).
+- [x] Panel kompakt yeniden tasarim (kullanici istegi): ana panel 288 px (RAM/CPU/Commit tek satir, ajan
+  basina tek satir, kalinti ve servis ozet satirlari) + FlyoutWindow yan kart (oturum basina baslatici, risk
+  etiketleri, surec agaci, "Oturumu kapat..." panel ici onay; kalintilar; servis/port; ayrintilar: etkinlik,
+  gecmisi sil, ayarlar, hakkinda). settings.json + state.json (tepe bellek -> kapasite).
+- [x] AB-015 ci.yml release job (v* etiketi), README (kurulum, guvenli kapatma, gizlilik, kaldirma),
+  %LOCALAPPDATA%\Programs\AgentBar\AgentBar.exe (fd, 500 KB) MSIX disindan kuruldu ve oradan calisiyor.
+- Test 99/99. DOGRULANMADI: acik tema, dikey gorev cubugu, LimitBar yan yana, kapatma akisinin gercek bir
+  ajan kalintisinda elle denenmesi (yalniz test fixture'lari kapatildi), CI (GitHub fatura sorunu).
+- Bilinen sinir: Ctrl+C, yeni surec grubunda baslamis surecin alt surecleri tarafindan yok sayilir; nazik
+  kapatma cogu dev server'da NeedsForce'a duser (README'de yazili).
 
 ## Son oturum (2026-11-30)
-PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
+M0 + M1 tamamlandi (AB-001..015). PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
 M0 (AB-001..008) bitti; M1'den AB-009 serit bitti. Ekran yakalama betigi scratchpad'de (strip-shot.ps1:
 yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows kullan).
 
 ## Siradaki adim
-- AB-010 panel: limitbar-win PanelWindow.cs (328 px kart, yerlesim) + StripWindow hover/tikla/disari-tikla
-  (Track, ClearClicks, MousePressed) kopyala-uyarla. Bolumler: sistem (RAM/CPU/commit Track), oturumlar (satir
-  ici agac), servisler, portlar, alt satir (girişte baslat, cikis). Panel acikken Watcher.Interval 2 sn.
-  Acik temayi ve "ajan yok" durumunu da ekran goruntusuyle dogrula.
-- Calisan surec: AgentBar.exe (src\AgentBar\bin\Release\...) MSIX disinda acik birakildi; derlemeden once
-  `Stop-Process -Name AgentBar`.
+- Kullanici geri bildirimi; acik tema + dikey gorev cubugu ekran goruntusu; v0.1.0 etiketi (CI fatura
+  duzelince release olusur). Calisan surec: kurulu AgentBar.exe acik.
 
 ## Acik sorunlar
 - GitHub Actions calismiyor: hesap odemesi/harcama limiti (job hic baslamiyor). Kullanici Billing'den duzeltecek.

@@ -15,7 +15,7 @@ public static class PanelRows
         if (s.Processes.Any(p => p.Shared)) tags.Add((L.T("Paylaşılan süreç", "Shared process"), Severity.Warn));
         if (s.PrivateBytes >= 3L << 29) tags.Add((L.T("Yüksek RAM", "High memory"), Severity.Warn));
         if (s.ImageOnly) tags.Add((L.T("Zayıf kanıt", "Weak evidence"), Severity.Warn));
-        if (!busy && idle is { } i && i >= TimeSpan.FromMinutes(10))
+        if (!busy && idle is { } i && i >= TimeSpan.FromMinutes(5))
             tags.Add((L.T($"{Age(i)} boşta", $"idle {Age(i)}"), Severity.Info));
         foreach (var p in s.Ports.Where(p => p.Proto == "tcp" && p.Class == AddressClass.Loopback).Take(3))
             tags.Add(($":{p.Port}", Severity.Info));
