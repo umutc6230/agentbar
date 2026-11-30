@@ -1,6 +1,6 @@
 # agentbar - DURUM
 
-guncel: 2026-11-30 | son arac: Claude Code (Opus 5.5) | dal: main
+guncel: 2026-11-30 | son arac: Codex | dal: main
 
 ## Ne
 AI coding agent'larinin (Claude Code, Codex, OpenCode, Gemini, Ollama) surec, port, RAM ve kalinti
@@ -146,3 +146,7 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
 - LimitBar kodu kopyala-uyarla, ortak kutuphane yok (kullanici karari 2026-11-30).
 - AgentBar ayri uygulama, LimitBar'a eklenmez (kullanici karari 2026-11-30).
 - Ad AgentBar (eski taslak adi AgentWatch), lisans Apache-2.0, repo private baslar (kullanici karari 2026-11-30).
+
+[x] 2026-11-30 Codex, main: arayuz ve davranis incelemesi. Release 156/156. Son oturum: panel ve yan kartlar canli orneklendi, tum sayfa yollari koddan kontrol edildi. Siradaki adim: toplu onay hedeflerini sabitle, form ve kaydirma durumunu koru, sekme gecisinde panel konumunu sabitle.
+
+[x] 2026-11-30 Codex, main: inceleme duzeltmeleri uygulandi. Toplu onay hedefleri sabitlendi, ayar/AI formlari periyodik yenilemeden ayrildi, sekme ve kaydirma yerlesimi, klavye eylemleri, monitor calisma alani ve tekil klasor secimi guncellendi. Release testleri 156/156. Siradaki adim: yeni derlemeyi canli GUI ve karisik DPI ile dogrula, teslim icin kullanici onayi.

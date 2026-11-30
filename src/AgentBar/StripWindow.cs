@@ -74,6 +74,12 @@ public sealed class StripWindow : System.Windows.Window
     }
 
     /// The strip's own rectangle, in device-independent units.
+    Rect MonitorWorkArea()
+    {
+        var scale = VisualTreeHelper.GetDpi(this);
+        return Native.WorkArea(new WindowInteropHelper(this).Handle, scale.DpiScaleX, scale.DpiScaleY);
+    }
+
     Rect StripRect()
     {
         var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
@@ -84,7 +90,7 @@ public sealed class StripWindow : System.Windows.Window
     void PlacePanel()
     {
         Panel.Render();
-        Panel.Place(StripRect(), SystemParameters.WorkArea);
+        Panel.Place(StripRect(), MonitorWorkArea());
     }
 
     public void ShowPanel(bool pin = false)
@@ -144,7 +150,7 @@ public sealed class StripWindow : System.Windows.Window
             else if (!clickClosed && now >= enteredAt!.Value.AddMilliseconds(150)) ShowPanel();
             return;
         }
-        if (pinned || HoldPanel?.Invoke() == true)
+        if (pinned || Panel.Flyout.IsVisible || HoldPanel?.Invoke() == true)
         {
             // a confirmation on screen survives the cursor leaving, but not a click elsewhere
             if (Native.MousePressed() && !overItem && !overPanel && !Native.OwnMenuOpen())
@@ -217,7 +223,7 @@ public sealed class StripWindow : System.Windows.Window
         }
         item.Child = row;
         Position(force: true);
-        if (Panel.IsVisible) Panel.Place(StripRect(), SystemParameters.WorkArea);
+        if (Panel.IsVisible) Panel.Place(StripRect(), MonitorWorkArea());
     }
 
     /// Sits on the taskbar just left of the notification area, or of LimitBar's strip when it runs; re-asserted
@@ -287,7 +293,7 @@ public sealed class StripWindow : System.Windows.Window
             m.PlacementTarget = item;
             var r = Native.Rect(new WindowInteropHelper(this).Handle);
             var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-            m.Placement = r.Top / scale < SystemParameters.WorkArea.Top + SystemParameters.WorkArea.Height / 2
+            m.Placement = r.Top / scale < MonitorWorkArea().Top + MonitorWorkArea().Height / 2
                 ? System.Windows.Controls.Primitives.PlacementMode.Bottom
                 : System.Windows.Controls.Primitives.PlacementMode.Top;
         };
@@ -350,6 +356,26 @@ static partial class Native
         var h = new WindowInteropHelper(w).Handle;
         var ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
         SetWindowLongPtr(h, GWL_EXSTYLE, new IntPtr(ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MonitorInfo
+    {
+        public int Size;
+        public RECT Bounds;
+        public RECT Work;
+        public uint Flags;
+    }
+
+    [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    public static Rect WorkArea(IntPtr window, double scaleX, double scaleY)
+    {
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(MonitorFromWindow(window, 2), ref info)) return SystemParameters.WorkArea;
+        var r = info.Work;
+        return new Rect(r.Left / scaleX, r.Top / scaleY, (r.Right - r.Left) / scaleX, (r.Bottom - r.Top) / scaleY);
     }
 
     public static RECT Rect(IntPtr h) { GetWindowRect(h, out var r); return r; }

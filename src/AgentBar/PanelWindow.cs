@@ -73,8 +73,31 @@ public abstract class CardWindow : System.Windows.Window
         System.Windows.Automation.AutomationProperties.SetName(b, title);
         b.MouseEnter += (_, _) => { if (enabled) b.Background = Theme.Fg(0.1); };
         b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
-        b.MouseLeftButtonUp += (_, e) => { e.Handled = true; if (enabled) action(); };
+        BindAction(b, action, enabled);
         return b;
+    }
+
+    internal static void BindAction(Border control, Action action, bool enabled = true)
+    {
+        control.Focusable = enabled;
+        control.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!enabled) return;
+            e.Handled = true;
+            if (Window.GetWindow(control) is { } window) Native.Activate(window);
+            control.Focus();
+            action();
+        };
+        control.KeyDown += (_, e) =>
+        {
+            if (!enabled || e.Key is not (Key.Enter or Key.Space)) return;
+            e.Handled = true;
+            if (!e.IsRepeat) action();
+        };
+        control.IsKeyboardFocusedChanged += (_, _) =>
+            control.BorderBrush = control.IsKeyboardFocused ? Theme.Accent : Brushes.Transparent;
+        control.BorderThickness = new Thickness(1);
+        control.BorderBrush = Brushes.Transparent;
     }
 
     /// A small rounded label; colour carries the severity, the text says it too.
@@ -108,7 +131,7 @@ public abstract class CardWindow : System.Windows.Window
         };
         b.MouseEnter += (_, _) => b.Background = Theme.Fg(0.07);
         b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
-        b.MouseLeftButtonUp += (_, _) => click();
+        BindAction(b, click);
         return b;
     }
 }
@@ -120,6 +143,7 @@ public sealed class PanelWindow : CardWindow
     readonly Watcher watcher;
     readonly DispatcherTimer tick;
     TextBlock? ageText;
+    ScrollViewer? bodyScroll;
     public readonly FlyoutWindow Flyout;
 
     public PanelWindow(Watcher watcher) : base(288, "AgentBar panel")
@@ -132,16 +156,24 @@ public sealed class PanelWindow : CardWindow
             if (IsVisible) tick.Start();
             else { tick.Stop(); Flyout.Close(force: true); }
         };
-        watcher.Changed += () => { if (IsVisible) { Render(); Relayout?.Invoke(); } };
+        watcher.Changed += () => { if (IsVisible && !IsKeyboardFocusWithin) { Render(); Relayout?.Invoke(); } };
     }
 
     /// Set by the strip: re-lay the panel after its height changed.
     public Action? Relayout { get; set; }
 
-    public void Render() => Paint(Body());
+    public void Render()
+    {
+        var offset = bodyScroll?.VerticalOffset ?? 0;
+        Paint(Body());
+        bodyScroll?.ScrollToVerticalOffset(offset);
+    }
+
+    internal Rect CurrentWorkArea { get; private set; } = SystemParameters.WorkArea;
 
     public void Place(Rect anchor, Rect workArea)
     {
+        CurrentWorkArea = workArea;
         var h = MeasureHeight(workArea.Height - 16);
         double x, y;
         if (anchor.Width > anchor.Height)
@@ -189,7 +221,7 @@ public sealed class PanelWindow : CardWindow
         {
             // always here, so the one place to close idle sessions is easy to find; empty list explains why
             var line = new StackPanel { Orientation = Orientation.Horizontal };
-            line.Children.Add(Theme.Text(L.T($"Boştaki oturumları kapat ({idle.Count})", $"Close idle sessions ({idle.Count})"), 12,
+            line.Children.Add(Theme.Text(L.T($"Boştaki oturumlar ({idle.Count})", $"Idle sessions ({idle.Count})"), 12,
                 idle.Count > 0 ? Theme.Hot : Theme.Secondary, FontWeights.SemiBold));
             if (idle.Count > 0)
                 line.Children.Add(Theme.Text($"  {L.Bytes(idle.Sum(s => s.PrivateBytes))}", 11.5, Theme.Secondary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
@@ -209,18 +241,27 @@ public sealed class PanelWindow : CardWindow
             line.Children.Add(Theme.Text(L.T($"{residues.Count} kalıntı adayı", $"{residues.Count} leftover candidates"), 12.5, Theme.Warn, FontWeights.SemiBold));
             col.Children.Add(Row(line, () => Flyout.Open(FlyoutWindow.Page.Residues, null)));
         }
-        if (services.Count > 0)
+        if (services.Count > 0 || scan.Sessions.Any(s => s.Ports.Any(p => p.Proto == "tcp")))
         {
             var ports = scan.Sessions.SelectMany(s => s.Ports).Count(p => p.Proto == "tcp");
             var line = new StackPanel { Orientation = Orientation.Horizontal };
-            line.Children.Add(Theme.Text(L.T("Servisler", "Services"), 12.5, Theme.Primary, FontWeights.SemiBold));
+            line.Children.Add(Theme.Text(L.T("Servisler ve portlar", "Services and ports"), 12.5, Theme.Primary, FontWeights.SemiBold));
             line.Children.Add(Theme.Text($"  {string.Join(", ", services.Select(s => s.Name))}" + (ports > 0 ? L.T($" · {ports} port", $" · {ports} ports") : ""),
                 11.5, Theme.Secondary).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.VerticalAlignment = VerticalAlignment.Center; }));
             col.Children.Add(Row(line, () => Flyout.Open(FlyoutWindow.Page.Services, null)));
         }
         col.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 0)));
-        col.Children.Add(Footer());
-        return col;
+        var frame = new DockPanel();
+        var footer = Footer();
+        DockPanel.SetDock(footer, Dock.Bottom);
+        frame.Children.Add(footer);
+        bodyScroll = new ScrollViewer
+        {
+            Content = col, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            MaxHeight = Math.Max(60, CurrentWorkArea.Height - 100),
+        };
+        frame.Children.Add(bodyScroll);
+        return frame;
     }
 
     FrameworkElement Header()
@@ -372,7 +413,7 @@ public sealed class PanelWindow : CardWindow
             Width = 24, Height = 13, CornerRadius = new CornerRadius(6.5), Margin = new Thickness(6, 0, 0, 0),
             Background = on ? Theme.Accent : Theme.Fg(0.22), Child = knob, Cursor = Cursors.Hand,
         };
-        b.MouseLeftButtonUp += (_, _) => changed(!on);
+        BindAction(b, () => changed(!on));
         return b;
     }
 }

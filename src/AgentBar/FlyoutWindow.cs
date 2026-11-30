@@ -24,6 +24,7 @@ public sealed class FlyoutWindow : CardWindow
     readonly HashSet<string> trees = [];
 
     ActionPlan? plan;
+    TextBlock? expirationText;
     string? planKey;   // the session key or residue PID the plan belongs to
     Stage stage;
     string? outcome;
@@ -42,7 +43,12 @@ public sealed class FlyoutWindow : CardWindow
     // bulk close of idle sessions
     enum Bulk { None, Confirm, Running, Done }
     Bulk bulk;
+    List<SessionView> bulkTargets = [];
+    ScrollViewer? pageScroll;
+    bool expandTrees;
+    double? fixedTop;
     readonly HashSet<string> bulkSkip = [];
+    readonly HashSet<string> bulkSeen = [];
     string? bulkOutcome;
 
     public FlyoutWindow(Watcher watcher, PanelWindow panel) : base(318, "AgentBar details")
@@ -51,10 +57,11 @@ public sealed class FlyoutWindow : CardWindow
         this.panel = panel;
         countdown = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
         {
-            if (plan != null && stage is Stage.Confirm or Stage.ConfirmForce && plan.Expired(DateTime.UtcNow)) { stage = Stage.None; plan = null; }
-            Render();
+            if (plan != null && stage is Stage.Confirm or Stage.ConfirmForce && plan.Expired(DateTime.UtcNow)) { stage = Stage.None; plan = null; planKey = null; Render(); }
+            if (plan is { } current && expirationText != null && stage is (Stage.Confirm or Stage.ConfirmForce))
+                expirationText.Text = TimeRemaining(current);
         }, Dispatcher);
-        watcher.Changed += () => { if (IsVisible && stage is not Stage.Confirm and not Stage.ConfirmForce) Render(); };
+        watcher.Changed += () => { if (IsVisible && page is not Page.Details and not Page.Temp && !Holding && !IsKeyboardFocusWithin) Render(); };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Cancel(); e.Handled = true; } };
     }
 
@@ -66,6 +73,8 @@ public sealed class FlyoutWindow : CardWindow
     {
         if (IsVisible && page == p && agent == agentId && !Holding) { Close(force: true); return; }   // second click toggles
         if (Holding) return;
+        fixedTop = null;
+        pageScroll = null;
         page = p;
         agent = agentId;
         stage = Stage.None;
@@ -76,9 +85,7 @@ public sealed class FlyoutWindow : CardWindow
         bulkSkip.Clear();
         bulkOutcome = null;
         if (p == Page.Temp && temp is not TempStage.Running) temp = TempStage.None;
-        if (p == Page.Idle && watcher.Last is { } s0)
-            foreach (var s in PanelRows.BulkIdle(s0, watcher.IdleFor, watcher.HookFor).Where(s => !PanelRows.PreSelected(watcher.IdleFor(s.Key))))
-                bulkSkip.Add(s.Key);   // idle for under 30 min: listed, not ticked
+        bulkSeen.Clear();
         Render();
         Show();
         PlaceBeside();
@@ -96,6 +103,10 @@ public sealed class FlyoutWindow : CardWindow
 
     void Cancel()
     {
+        if (stage == Stage.Running || bulk == Bulk.Running || temp == TempStage.Running) return;
+        if (bulk == Bulk.Confirm) bulk = Bulk.None;
+        if (temp == TempStage.Confirm) temp = TempStage.List;
+        confirmPurge = aiConfirmDelete = false;
         stage = Stage.None;
         plan = null;
         Render();
@@ -104,13 +115,15 @@ public sealed class FlyoutWindow : CardWindow
     /// Beside the panel: on its left when there is room, else on its right; bottom-aligned, kept on screen.
     public void PlaceBeside()
     {
-        var wa = SystemParameters.WorkArea;
+        var wa = panel.CurrentWorkArea;
         var h = MeasureHeight(wa.Height - 16);
         var panelLeft = panel.Left + Shadow;
         var panelRight = panelLeft + panel.CardWidth;
         var x = panelLeft - 6 - CardWidth >= wa.Left + 4 ? panelLeft - 6 - CardWidth : panelRight + 6;
+        x = Math.Clamp(x, wa.Left + 4, Math.Max(wa.Left + 4, wa.Right - CardWidth - 4));
         var panelBottom = panel.Top + panel.Height - Shadow;
-        var y = Math.Max(wa.Top + 8, Math.Min(panelBottom - (h - 2 * Shadow), wa.Bottom - (h - 2 * Shadow) - 8));
+        var y = page == Page.Details ? wa.Top + 8 : Math.Max(wa.Top + 8, Math.Min(fixedTop ?? panelBottom - (h - 2 * Shadow), wa.Bottom - (h - 2 * Shadow) - 8));
+        fixedTop = y;
         Left = x - Shadow;
         Top = y - Shadow;
         Height = h;
@@ -118,7 +131,9 @@ public sealed class FlyoutWindow : CardWindow
 
     void Render()
     {
+        var offset = pageScroll?.VerticalOffset ?? 0;
         Paint(Body());
+        pageScroll?.ScrollToVerticalOffset(offset);
         if (IsVisible) PlaceBeside();
     }
 
@@ -159,11 +174,13 @@ public sealed class FlyoutWindow : CardWindow
                 default: DetailsPage(content); break;
             }
         }
-        col.Children.Add(new ScrollViewer
+        if (page == Page.Details) DetailsTabs(col);
+        pageScroll = new ScrollViewer
         {
             Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false,
-            MaxHeight = SystemParameters.WorkArea.Height - 120,
-        });
+            MaxHeight = Math.Max(60, panel.CurrentWorkArea.Height - 140),
+        };
+        col.Children.Add(pageScroll);
         return col;
     }
 
@@ -258,10 +275,10 @@ public sealed class FlyoutWindow : CardWindow
         return sp;
     }
 
-    static FrameworkElement TreeBlock(SessionView s)
+    FrameworkElement TreeBlock(SessionView s)
     {
         var sp = new StackPanel { Margin = new Thickness(0, 2, 0, 4) };
-        foreach (var (p, depth) in PanelRows.Tree(s.Processes).Take(14))
+        foreach (var (p, depth) in PanelRows.Tree(s.Processes).Take(expandTrees ? int.MaxValue : 14))
         {
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition());
@@ -281,7 +298,7 @@ public sealed class FlyoutWindow : CardWindow
             g.Children.Add(r);
             sp.Children.Add(g);
         }
-        if (s.Processes.Count > 14) sp.Children.Add(Theme.Text($"+{s.Processes.Count - 14}", 11, Theme.Tertiary));
+        if (s.Processes.Count > 14) sp.Children.Add(Button(expandTrees ? L.T("Daha az göster", "Show fewer") : L.T($"{s.Processes.Count - 14} süreç daha göster", $"Show {s.Processes.Count - 14} more processes"), () => { expandTrees = !expandTrees; Render(); }));
         return sp;
     }
 
@@ -289,7 +306,7 @@ public sealed class FlyoutWindow : CardWindow
 
     void ResiduePage(ScanResult scan, StackPanel into)
     {
-        var list = watcher.Residues;
+        var list = watcher.Residues.Where(r => r.Score >= 40).ToList();
         if (list.Count == 0) { into.Children.Add(Note(L.T("Kalıntı adayı yok.", "No leftover candidates."))); return; }
         into.Children.Add(Note(L.T("Ajan oturumu kapandıktan sonra yaşamaya devam eden süreçler. Aday olmaları gereksiz oldukları anlamına gelmez.",
             "Processes that outlived their agent session. Being a candidate does not mean they are unneeded."), Theme.Tertiary, 11));
@@ -383,9 +400,9 @@ public sealed class FlyoutWindow : CardWindow
                 : L.T("Önce nazik kapatma denenir (pencere kapatma ya da Ctrl+C). Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
                     "A gentle close comes first (window close or Ctrl+C). Unsaved work may be lost; this cannot be undone."),
             11, Theme.Warn).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
-        var left = Math.Max(0, (int)(p.ExpiresUtc - DateTime.UtcNow).TotalSeconds);
         var row = new DockPanel { Margin = new Thickness(0, 6, -6, 0), LastChildFill = false };
-        row.Children.Add(Theme.Text(L.T($"Plan {left} sn geçerli", $"Valid for {left} s"), 10.5, Theme.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+        expirationText = Theme.Text(TimeRemaining(p), 10.5, Theme.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center);
+        row.Children.Add(expirationText);
         var go = Button(force ? L.T("Zorla kapat", "Force close") : L.T("Kapat", "Close"), () => Run(force), Theme.Hot);
         DockPanel.SetDock(go, Dock.Right);
         row.Children.Add(go);
@@ -395,6 +412,12 @@ public sealed class FlyoutWindow : CardWindow
         sp.Children.Add(row);
         if (stage == Stage.NeedsForce) stage = Stage.ConfirmForce;
         return box;
+    }
+
+    static string TimeRemaining(ActionPlan plan)
+    {
+        var seconds = Math.Max(0, (int)(plan.ExpiresUtc - DateTime.UtcNow).TotalSeconds);
+        return L.T($"Plan {seconds} sn geçerli", $"Valid for {seconds} s");
     }
 
     void Run(bool force)
@@ -470,7 +493,7 @@ public sealed class FlyoutWindow : CardWindow
             var portKey = $"port:{p.Pid}:{p.Port}";
             if (scan.All.FirstOrDefault(x => x.Pid == p.Pid) is { } owner)
             {
-                var close = Button(L.T("Kapat", "Close"), () =>
+                var close = Button(L.T("Süreci kapat…", "Close process…"), () =>
                     StartPlan(Actions.Plan(owner, $":{p.Port} {owner.Image} PID {owner.Pid}", s.Key, scan, DateTime.UtcNow, UserProtected()), portKey),
                     Theme.Hot, !Holding);
                 close.ToolTip = L.T("Portu tutan süreci (ve altındakileri) kapatır.", "Closes the process holding the port (and what it started).");
@@ -496,7 +519,11 @@ public sealed class FlyoutWindow : CardWindow
 
     void IdlePage(ScanResult scan, StackPanel into)
     {
-        var all = PanelRows.BulkIdle(scan, watcher.IdleFor, watcher.HookFor);
+        var all = bulk == Bulk.Confirm ? bulkTargets : PanelRows.BulkIdle(scan, watcher.IdleFor, watcher.HookFor);
+        if (bulk == Bulk.None)
+            foreach (var session in all)
+                if (bulkSeen.Add(session.Key) && !PanelRows.PreSelected(watcher.IdleFor(session.Key)))
+                    bulkSkip.Add(session.Key);
         var limit = PanelRows.Age(PanelRows.BulkIdleAfter);
         into.Children.Add(Note(L.T($"Tüm ajanlarda 5 dk'dan uzun süredir CPU kullanmayan oturumlar. {limit}'dan uzun boşta olanlar işaretli gelir; kalmasını istediklerinin işaretini kaldır.",
             $"Sessions of every agent with no CPU use for 5+ minutes. Those idle for over {limit} come ticked; untick the ones to keep."), Theme.Tertiary, 11));
@@ -508,7 +535,7 @@ public sealed class FlyoutWindow : CardWindow
         }
         foreach (var s in all)
         {
-            var on = !bulkSkip.Contains(s.Key);
+            var on = bulk == Bulk.Confirm || !bulkSkip.Contains(s.Key);
             var idle = watcher.IdleFor(s.Key) ?? TimeSpan.Zero;
             var row = new Grid { Margin = new Thickness(12, 3, 12, 3), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -525,11 +552,12 @@ public sealed class FlyoutWindow : CardWindow
             Grid.SetColumn(ram, 2);
             row.Children.Add(ram);
             System.Windows.Automation.AutomationProperties.SetName(row, (on ? "seçili: " : "seçili değil: ") + s.Name + " " + s.RootPid);
-            if (bulk is Bulk.None or Bulk.Confirm)
-                row.MouseLeftButtonUp += (_, _) => { if (!bulkSkip.Remove(s.Key)) bulkSkip.Add(s.Key); Render(); };
-            into.Children.Add(row);
+            var selectable = new Border { Child = row, Background = Brushes.Transparent };
+            if (bulk == Bulk.None)
+                BindAction(selectable, () => { if (!bulkSkip.Remove(s.Key)) bulkSkip.Add(s.Key); Render(); });
+            into.Children.Add(selectable);
         }
-        var chosen = all.Where(s => !bulkSkip.Contains(s.Key)).ToList();
+        var chosen = bulk == Bulk.Confirm ? bulkTargets : all.Where(s => !bulkSkip.Contains(s.Key)).ToList();
         var box = new StackPanel { Margin = new Thickness(12, 6, 12, 2) };
         switch (bulk)
         {
@@ -551,7 +579,7 @@ public sealed class FlyoutWindow : CardWindow
                 box.Children.Add(btns);
                 break;
             default:
-                box.Children.Add(Button(L.T($"Seçili {chosen.Count} oturumu kapat...", $"Close {chosen.Count} selected..."), () => { bulk = Bulk.Confirm; Render(); }, Theme.Hot, chosen.Count > 0 && !Holding)
+                box.Children.Add(Button(L.T($"Seçili {chosen.Count} oturumu kapat...", $"Close {chosen.Count} selected..."), () => { bulkTargets = chosen; bulk = Bulk.Confirm; Render(); }, Theme.Hot, chosen.Count > 0 && !Holding)
                     .With(b => { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 0, -6, 0); }));
                 break;
         }
@@ -574,7 +602,7 @@ public sealed class FlyoutWindow : CardWindow
                 var now = fresh.Sessions.FirstOrDefault(x => x.Key == s.Key);
                 var root = now == null ? null : fresh.All.FirstOrDefault(p => p.Id == now.Processes[0].Id);
                 if (now == null || root == null) { skipped++; why.Add(L.T("kapanmış", "already exited")); continue; }
-                if (now.Cpu > 2) { skipped++; why.Add(L.T("yeniden çalışıyor", "working again")); continue; }
+                if (!PanelRows.BulkIdle(fresh, watcher.IdleFor, watcher.HookFor).Any(x => x.Key == s.Key)) { skipped++; why.Add(L.T("yeniden çalışıyor", "working again")); continue; }
                 var plan = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle)", s.Key, fresh, DateTime.UtcNow, protect);
                 if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); continue; }
                 var (r, _) = Actions.Execute(plan, false, watcher.ScanBlocking);
@@ -691,7 +719,7 @@ public sealed class FlyoutWindow : CardWindow
                 var matches = aiModels.Where(m => (!aiFreeOnly || m.Free)
                         && (aiSearch.Length == 0 || m.Id.Contains(aiSearch, StringComparison.OrdinalIgnoreCase) || m.Name.Contains(aiSearch, StringComparison.OrdinalIgnoreCase)))
                     .OrderByDescending(m => m.Id == chosen).ThenByDescending(m => m.Free).ThenByDescending(m => m.Context).ToList();
-                count.Text = L.T($"{matches.Count} model", $"{matches.Count} models");
+                count.Text = L.T($"{aiModels.Count} modelden {matches.Count} tanesi gösteriliyor", $"Showing {matches.Count} of {aiModels.Count} models");
                 foreach (var m in matches)
                 {
                     var line = new DockPanel { LastChildFill = true };
@@ -711,6 +739,7 @@ public sealed class FlyoutWindow : CardWindow
             }
             search.TextChanged += (_, _) => { aiSearch = search.Text; Fill(); };
             Fill();
+            into.Children.Add(Note(L.T("Model ara", "Search models")));
             into.Children.Add(search);
             into.Children.Add(count);
             // the whole list, in its own scroll area with a visible bar (the wheel works too)
@@ -751,6 +780,7 @@ public sealed class FlyoutWindow : CardWindow
     List<TempCandidate> tempFound = [];
     HashSet<string> tempInUse = [];
     readonly HashSet<string> tempSkip = [];
+    readonly HashSet<string> expandedTempGroups = [];
     string? tempOutcome;
 
     void TempPage(StackPanel into)
@@ -780,13 +810,36 @@ public sealed class FlyoutWindow : CardWindow
             var size = Theme.Text(L.Bytes(g.Sum(c => c.Bytes)) + (g.Any(c => c.Truncated) ? "+" : ""), 12, Theme.Primary);
             Grid.SetColumn(size, 2);
             head.Children.Add(size);
-            if (temp is TempStage.List or TempStage.Confirm)
+            if (temp == TempStage.List)
                 head.MouseLeftButtonUp += (_, _) =>
                 {
                     foreach (var c in g) { if (all) tempSkip.Add(c.Path); else tempSkip.Remove(c.Path); }
                     Render();
                 };
             into.Children.Add(head);
+            var expanded = expandedTempGroups.Contains(g.Key);
+            into.Children.Add(Button(expanded ? L.T("Klasörleri gizle", "Hide folders") : L.T("Klasörleri göster", "Show folders"), () =>
+            {
+                if (!expandedTempGroups.Remove(g.Key)) expandedTempGroups.Add(g.Key);
+                Render();
+            }));
+            if (expanded)
+                foreach (var candidate in g)
+                {
+                    var check = new CheckBox
+                    {
+                        IsChecked = !tempSkip.Contains(candidate.Path), IsEnabled = temp == TempStage.List,
+                        Content = Note(candidate.Path, Theme.Primary, 10.5), ToolTip = candidate.Path,
+                        Margin = new Thickness(20, 0, 8, 0),
+                    };
+                    check.Click += (_, _) =>
+                    {
+                        if (check.IsChecked == true) tempSkip.Remove(candidate.Path);
+                        else tempSkip.Add(candidate.Path);
+                        Render();
+                    };
+                    into.Children.Add(check);
+                }
             var oldest = g.Min(c => c.NewestUtc);
             into.Children.Add(Theme.Text(L.T($"{System.IO.Path.GetDirectoryName(g.First().Path)} · en eskisi {PanelRows.Age(DateTime.UtcNow - oldest)} önce",
                 $"{System.IO.Path.GetDirectoryName(g.First().Path)} · oldest {PanelRows.Age(DateTime.UtcNow - oldest)} ago"), 10.5, Theme.Tertiary)
@@ -883,13 +936,24 @@ public sealed class FlyoutWindow : CardWindow
         box.LostKeyboardFocus += (_, _) =>
         {
             save(box.Text);
-            try { watcher.Settings.Save(); } catch (Exception) { }
+            SaveSettings();
         };
         return box;
     }
 
+    void SaveSettings()
+    {
+        try { watcher.Settings.Save(); }
+        catch (Exception ex)
+        {
+            outcome = L.T("Ayarlar diske yazılamadı: ", "Could not save settings: ") + ex.Message;
+            Dispatcher.BeginInvoke(() => { if (IsVisible && detailsTab == DetailsTab.Settings) Render(); });
+        }
+    }
+
     enum DetailsTab { Activity, Settings, Hooks, Ai, About }
     DetailsTab detailsTab;
+    bool restoreTabFocus;
 
     /// Short tabs instead of one long page: every part is one click away, nothing hides below the screen edge.
     void DetailsTabs(StackPanel into)
@@ -909,7 +973,17 @@ public sealed class FlyoutWindow : CardWindow
                 Child = Theme.Text(title, 11.5, selected ? Brushes.White : Theme.Primary, selected ? FontWeights.SemiBold : FontWeights.Normal),
             };
             System.Windows.Automation.AutomationProperties.SetName(b, title);
-            b.MouseLeftButtonUp += (_, _) => { detailsTab = tab; outcome = null; Render(); };
+            if (selected && restoreTabFocus)
+                b.Loaded += (_, _) => b.Focus();
+            BindAction(b, () =>
+            {
+                detailsTab = tab;
+                outcome = null;
+                pageScroll = null;
+                restoreTabFocus = true;
+                Render();
+                restoreTabFocus = false;
+            });
             bar.Children.Add(b);
         }
         into.Children.Add(bar);
@@ -917,14 +991,13 @@ public sealed class FlyoutWindow : CardWindow
 
     void DetailsPage(StackPanel into)
     {
-        DetailsTabs(into);
         if (detailsTab == DetailsTab.Activity)
         {
-        into.Children.Add(Caps(L.T("Etkinlik", "Activity")).With(t => t.Margin = new Thickness(12, 4, 12, 4)));
+        into.Children.Add(Caps(L.T("Son 12 işlem", "Last 12 actions")).With(t => t.Margin = new Thickness(12, 4, 12, 4)));
         var log = Audit.Read().Where(e => e.Result != "started").OrderByDescending(e => e.AtUtc).Take(12).ToList();
         if (log.Count == 0) into.Children.Add(Note(L.T("Henüz müdahale yok.", "No actions yet.")));
         foreach (var e in log)
-            into.Children.Add(Theme.Text($"{e.AtUtc.ToLocalTime():dd.MM HH:mm}  {e.Image} {e.Pid}  {e.Result}", 11, e.Result == "Success" ? Theme.Secondary : Theme.Warn)
+            into.Children.Add(Theme.Text($"{e.AtUtc.ToLocalTime():dd.MM HH:mm}  {e.Image} {e.Pid}  {(e.Result == "Success" ? L.T("Başarılı", "Success") : e.Result)}", 11, e.Result == "Success" ? Theme.Secondary : Theme.Warn)
                 .With(t => { t.Margin = new Thickness(12, 1, 12, 1); t.ToolTip = e.Detail; t.TextTrimming = TextTrimming.CharacterEllipsis; }));
         var acts = new WrapPanel { Margin = new Thickness(6, 4, 6, 0) };
         acts.Children.Add(Button(L.T("Geçici dosyalar...", "Temporary files..."), () => Open(Page.Temp, null), Theme.Accent));
@@ -961,7 +1034,7 @@ public sealed class FlyoutWindow : CardWindow
         notify.Children.Add(PanelWindow.Switch(watcher.Settings.Notifications, on =>
         {
             watcher.Settings = watcher.Settings with { Notifications = on };
-            try { watcher.Settings.Save(); } catch (Exception) { }
+            SaveSettings();
             Render();
         }));
         into.Children.Add(notify);
@@ -978,7 +1051,7 @@ public sealed class FlyoutWindow : CardWindow
         {
             var list = box.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             watcher.Settings = watcher.Settings with { ProtectedImages = list };
-            try { watcher.Settings.Save(); } catch (Exception) { }
+            SaveSettings();
         };
         into.Children.Add(box);
 
@@ -997,17 +1070,18 @@ public sealed class FlyoutWindow : CardWindow
         wsl.Children.Add(PanelWindow.Switch(watcher.Settings.Wsl, on =>
         {
             watcher.Settings = watcher.Settings with { Wsl = on };
-            try { watcher.Settings.Save(); } catch (Exception) { }
+            SaveSettings();
             watcher.ScanNow();
             Render();
         }));
         into.Children.Add(wsl);
+        into.Children.Add(Note(L.T("Yalnız çalışan WSL dağıtımları taranır. İşlem salt okunurdur.", "Only running WSL distributions are scanned. The scan is read-only."), Theme.Tertiary, 10.5));
         var monitors = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
         monitors.Children.Add(Theme.Text(L.T("Tüm monitörlerde göster", "Show on every monitor"), 11.5, Theme.Primary));
         monitors.Children.Add(PanelWindow.Switch(watcher.Settings.AllMonitors, on =>
         {
             watcher.Settings = watcher.Settings with { AllMonitors = on };
-            try { watcher.Settings.Save(); } catch (Exception) { }
+            SaveSettings();
             Screens.Apply();
             Render();
         }));
@@ -1017,14 +1091,15 @@ public sealed class FlyoutWindow : CardWindow
         awake.Children.Add(PanelWindow.Switch(watcher.Settings.KeepAwake, on =>
         {
             watcher.Settings = watcher.Settings with { KeepAwake = on };
-            try { watcher.Settings.Save(); } catch (Exception) { }
+            SaveSettings();
             watcher.ScanNow();
             Render();
         }));
         into.Children.Add(awake);
+        if (outcome != null) into.Children.Add(Note(outcome, Theme.Warn));
         into.Children.Add(Note(L.T("Yalnız bir ajan çalışırken (CPU kullanırken) uyku engellenir; ekran kapanabilir. İş bitince ya da AgentBar kapanınca serbest bırakılır.",
             "Sleep is blocked only while an agent works (uses CPU); the display may still turn off. Released when work stops or AgentBar quits."), Theme.Tertiary, 10.5));
-        into.Children.Add(Note(L.T("Yalnız çalışan dağıtımlara bakar, kapalı olanı başlatmaz. Salt okunur.", "Only running distributions; never starts one. Read only."), Theme.Tertiary, 10.5));
+
 
         }
         if (detailsTab == DetailsTab.Hooks)
@@ -1042,7 +1117,7 @@ public sealed class FlyoutWindow : CardWindow
                 : Button(L.T("Kur", "Install"), () => { outcome = HookInstaller.Install(t, Environment.ProcessPath ?? "AgentBar.exe"); Render(); }, Theme.Accent, exists);
             DockPanel.SetDock(btn, Dock.Right);
             row.Children.Add(btn);
-            row.Children.Add(Theme.Text(t.Name + "  " + (on ? L.T("· kurulu", "· installed") : exists ? "" : L.T("· yüklü değil", "· not installed")), 11.5,
+            row.Children.Add(Theme.Text(t.Name + "  " + (on ? L.T("· kurulu", "· installed") : exists ? L.T("· kurulabilir", "· available") : L.T("· araç bulunamadı", "· tool not found")), 11.5,
                 on ? Theme.Primary : Theme.Secondary).With(x => x.VerticalAlignment = VerticalAlignment.Center));
             into.Children.Add(row);
         }
@@ -1059,8 +1134,8 @@ public sealed class FlyoutWindow : CardWindow
         links.Children.Add(Button("X @umutc6230", () => Theme.Open("https://x.com/umutc6230"), Theme.Accent));
         links.Children.Add(Button("GitHub umutc6230", () => Theme.Open("https://github.com/umutc6230"), Theme.Accent));
         into.Children.Add(links);
-        into.Children.Add(Note(L.T("Ağa bağlanmaz, telemetri yok. Komut satırları, ortam değişkenleri ve kimlik bilgileri okunmaz/saklanmaz.",
-            "No network, no telemetry. Command lines, environment variables and credentials are never stored."), Theme.Tertiary, 10.5));
+        into.Children.Add(Note(L.T("Süreçler yerel olarak taranır. Telemetri gönderilmez. İsteğe bağlı AI özelliği OpenRouter kullanır ve API anahtarını ortamdan veya yerel kasadan okuyabilir. Aktarılan oturum alanları AI sekmesinde listelenir.",
+            "Process scans run locally. No telemetry is sent. Optional AI uses OpenRouter and can read its API key from the environment or local vault. See the AI tab for the session fields sent."), Theme.Tertiary, 10.5));
         }
     }
 }
