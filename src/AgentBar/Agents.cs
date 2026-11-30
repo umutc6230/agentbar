@@ -7,9 +7,12 @@ public enum AgentKind { Agent, Service }
 /// How an agent is recognised. A process matches when its image name is listed, its path contains one of
 /// <see cref="PathHas"/> (if any), its command line contains one of <see cref="CmdHas"/> (if any) and none of
 /// <see cref="CmdNot"/>. Markers are lower case with backslashes.
+/// <param name="GroupByParent">Matches started by the same parent application (its processes of one image)
+/// are one session: an app that runs several helper servers. Off by default: Claude desktop and TermFlow
+/// start one claude.exe per session.</param>
 public sealed record Signature(
     string Id, string Name, AgentKind Kind, string[] Images,
-    string[]? PathHas = null, string[]? CmdHas = null, string[]? CmdNot = null);
+    string[]? PathHas = null, string[]? CmdHas = null, string[]? CmdNot = null, bool GroupByParent = false);
 
 /// <param name="ImageOnly">Only the image name matched (path and command line unknown or not required):
 /// weak evidence, shown as such.</param>
@@ -29,8 +32,10 @@ public static class Agents
             PathHas: [@"\@anthropic-ai\claude-code\", @"\.local\bin\claude.exe", @"\appdata\roaming\claude\claude-code\"]),
         new("claude-code", "Claude Code", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@anthropic-ai\claude-code\cli.js"]),
 
-        // npm: node codex.js starts vendor\...\codex.exe; desktop app: codex.exe app-server under WindowsApps
-        new("codex", "Codex", AgentKind.Agent, ["codex.exe"], PathHas: [@"\@openai\codex", @"\openai.codex_"]),
+        // desktop app: ChatGPT.exe runs codex.exe app-server and exec-server side by side, one session
+        new("codex", "Codex", AgentKind.Agent, ["codex.exe"], PathHas: [@"\openai.codex_"], GroupByParent: true),
+        // npm: node codex.js starts vendor\...\codex.exe
+        new("codex", "Codex", AgentKind.Agent, ["codex.exe"], PathHas: [@"\@openai\codex"]),
         new("codex", "Codex", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@openai\codex\bin\codex.js"]),
 
         new("opencode", "OpenCode", AgentKind.Agent, ["opencode.exe"]),

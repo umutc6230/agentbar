@@ -2,6 +2,8 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AgentBar;
 
@@ -20,10 +22,11 @@ public static class Program
     internal static string Help => $"""
         AgentBar {Version} - what your AI coding agents leave running, on the Windows taskbar.
 
+          AgentBar.exe --probe     scan once and print agent sessions, processes, memory and ports as JSON
           AgentBar.exe --version
           AgentBar.exe --help
 
-        The taskbar strip and --probe are not built yet (see PRD.md, milestones M0 and M1).
+        --probe never prints command lines. The taskbar strip is not built yet (PRD.md, milestone M1).
 
         {About}
         """;
@@ -31,6 +34,11 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--probe"))
+        {
+            Out().WriteLine(ToJson(Scanner.Run()));
+            return 0;
+        }
         if (args.Contains("--version"))
         {
             Out().WriteLine($"AgentBar {Version}\n{About}");
@@ -40,6 +48,14 @@ public static class Program
         Out().WriteLine(Help);
         return 0;
     }
+
+    internal static string ToJson(ScanResult scan) => JsonSerializer.Serialize(scan, new JsonSerializerOptions
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    });
 
     // limitbar-win eec98df src/LimitBar/Program.cs Out()'tan uyarlandi (MIT, THIRD_PARTY_NOTICES.md)
     /// A GUI-subsystem exe has no console of its own: borrow the parent's when stdout is not redirected.

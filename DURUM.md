@@ -9,8 +9,7 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
 
 ## Calistir / test
 - `dotnet build -c Release` / `dotnet test -c Release --no-build`
-- `src\AgentBar\bin\Release\net8.0-windows\AgentBar.exe --version` (simdilik yalniz --version/--help)
-- M0 hedefi: `AgentBar.exe --probe` (JSON).
+- `src\AgentBar\bin\Release\net8.0-windows\AgentBar.exe --probe | more` (JSON, alanlar README'de)
 
 ## Asama
 - [x] PRD v2.0 yazildi (Desktop\AgentWatch_PRD.md v1.0 incelendi, bar arayuzune cevrildi)
@@ -55,21 +54,27 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   `Endpoint` + `AddressClass` loopback/any/lan). Testler tests/AgentBar.Tests/PortsTests.cs: yalniz loopback
   dinleyici (0.0.0.0 firewall sorusu acar, kullanilmaz), IPv6, bagli baglanti, UDP, port bayt sirasi, sure.
   Dogrulama: dotnet test.
-- [ ] M0 toplayici (AB-008)
+- [x] AB-008 --probe (test 78/78; gercek makinede 520 surec, 12 oturum, 1,25 sn (1 sn CPU araligi dahil),
+  JSON'da komut satiri yok; Codex masaustu tek oturum: kural "ayni ebeveyn uygulama", ebeveyn ayni imajla
+  yukari cikilir). M0 TAMAM: src/AgentBar/Scanner.cs (`Scanner.Run(signatures?, cpuInterval)` -> `ScanResult`:
+  System + Sessions[] (proc agaci, CPU, RAM, dinleyen/UDP portlar); `Sessions.Group`: Signature.GroupByParent
+  (yalniz Codex masaustu) ayni ebeveynli kokleri tek oturum yapar, Claude/TermFlow kardesleri ayri kalir).
+  Program --probe JSON (komut satiri yok, ev dizini ~). Testler ScannerTests.cs: testhost imzasiyla
+  entegrasyon (ping cocugu + loopback dinleyici oturumda), gruplama, JSON'da arguman yok. Dogrulama: dotnet test
+  + gercek `AgentBar.exe --probe`.
+- [ ] M1 salt okunur serit (AB-009..AB-010)
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
 
 ## Siradaki adim
-- AB-008: `AgentBar.exe --probe` JSON: snapshot + aday ProcDetail + Agents.Match/Roots + Ownership.Assign +
-  CPU (iki ornek, ~1 sn ara) + SystemMemory + oturuma bagli dinleyen portlar. Komut satiri JSON'a girmez;
-  yol maskelenmez ama ev dizini `~` olur. Codex masaustu iki kok sorunu burada (ayni ebeveyn uygulama -> tek
-  oturum). Cikti semasi README/PRD'de belgelenir.
+- M1 AB-009: serit. limitbar-win eec98df StripWindow.cs + Ui.cs (Theme, Marks, Track) kopyala-uyarla, dosya
+  basina kaynak notu; tek ornek mutex; Scanner'i arka planda 5 sn'de bir calistir; seritte ajan isaretleri +
+  oturum sayisi + RAM. Once app-icon-design skill'i ile ikon. Her gorsel adimda ekran goruntusu (yatay/dikey
+  gorev cubugu, acik/koyu). GUI denemesi MSIX disinda (Invoke-CimMethod Win32_Process).
 
 ## Acik sorunlar
-- Codex masaustu uygulamasi iki kok gorunuyor (codex.exe app-server + exec-server, ikisi de ChatGPT.exe
-  altinda). Oturum gruplamasinda (AB-008 civari) ayni ebeveyn uygulamanin codex.exe'leri tek oturum yapilmali.
 - GitHub Actions calismiyor: hesap odemesi/harcama limiti (job hic baslamiyor). Kullanici Billing'den duzeltecek.
 
 ## Dokunulmayacak kararlar
