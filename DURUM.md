@@ -156,3 +156,5 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
 [x] 2026-11-30 Codex: Ayarlar dil secimi (Otomatik, Turkce, English) eklendi, yeniden acilista Windows UI dili veya tercih uygulanir. Release 162/162. Siradaki adim: teslim onayi, ardindan kurulu GUI dil dogrulamasi.
 
 [x] 2026-11-30 Codex: dil destegi 1729fc3 ile main dalina gonderildi. v0.1.0 Release iki EXE ve SHA256 dosyasi yenilendi. Kurulu EXE hash ve tr-TR Windows uzerinde Otomatik secimi canli dogrulandi. Ingilizce seciminin kurulu arayuzde yeniden baslatma akisi ayrica dogrulanmadi.
+
+[x] 2026-11-30 Codex: dil secimi kaydedildigi anda serit, ana panel, acik Ayrintilar ve sag tik menusune uygulanir. Kayit hatasinda eski tercih korunur. 162 Release testi gecti. Siradaki adim: teslim onayi ve kurulu arayuzde canli dil degisimi.

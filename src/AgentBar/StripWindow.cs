@@ -57,6 +57,26 @@ public sealed class StripWindow : System.Windows.Window
         Content = item;
         keepOnTop = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Position(), Dispatcher);
         item.ContextMenu = Menu();
+        item.ContextMenuOpening += (_, _) =>
+        {
+            HidePanel(evenIfPinned: true);
+            clickClosed = true;
+            var menu = item.ContextMenu;
+            menu.PlacementTarget = item;
+            var r = Native.Rect(new WindowInteropHelper(this).Handle);
+            var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            var workArea = MonitorWorkArea();
+            menu.Placement = r.Top / scale < workArea.Top + workArea.Height / 2
+                ? System.Windows.Controls.Primitives.PlacementMode.Bottom
+                : System.Windows.Controls.Primitives.PlacementMode.Top;
+        };
+        watcher.LanguageChanged += () =>
+        {
+            item.ContextMenu = Menu();
+            Render();
+            if (Panel.IsVisible) PlacePanel();
+            Panel.Flyout.RefreshLanguage();
+        };
         item.MouseEnter += (_, _) => hover.Start();
         item.MouseLeftButtonUp += (_, _) => Clicked();
 
@@ -286,17 +306,6 @@ public sealed class StripWindow : System.Windows.Window
         m.Items.Add(new Separator());
         Item(L.T("Şimdi tara", "Scan now"), watcher.ScanNow);
         Item(L.T("AgentBar'dan çık", "Quit AgentBar"), () => Application.Current.Shutdown());
-        item.ContextMenuOpening += (_, _) =>
-        {
-            HidePanel(evenIfPinned: true);
-            clickClosed = true;   // the panel must not reopen over the menu
-            m.PlacementTarget = item;
-            var r = Native.Rect(new WindowInteropHelper(this).Handle);
-            var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-            m.Placement = r.Top / scale < MonitorWorkArea().Top + MonitorWorkArea().Height / 2
-                ? System.Windows.Controls.Primitives.PlacementMode.Bottom
-                : System.Windows.Controls.Primitives.PlacementMode.Top;
-        };
         return m;
     }
 }

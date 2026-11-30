@@ -109,7 +109,7 @@ dotnet publish src/AgentBar -c Release -r win-x64 --self-contained false -p:Publ
 
 ## Display language
 
-AgentBar follows the Windows display language by default. Turkish Windows uses Turkish and other display languages use English. To override this, open **Details > Settings > Display language**, choose **Türkçe** or **English**, and reopen AgentBar.
+AgentBar follows the Windows display language by default. Turkish Windows uses Turkish and other display languages use English. To override this, open **Details > Settings > Display language**, choose **Türkçe** or **English**. The interface updates immediately.
 
 ## Privacy
 

@@ -115,6 +115,13 @@ public sealed class Watcher
 
     /// Raised on the UI thread after every scan.
     public event Action? Changed;
+    internal event Action? LanguageChanged;
+
+    internal void ApplyLanguage()
+    {
+        L.Configure(Settings.Language);
+        LanguageChanged?.Invoke();
+    }
 
     /// PRD 7.4 FR-R04: 2 s while the panel is open, 5 s otherwise.
     public TimeSpan Interval { get; set; } = TimeSpan.FromSeconds(5);

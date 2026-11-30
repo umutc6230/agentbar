@@ -130,6 +130,13 @@ public sealed class FlyoutWindow : CardWindow
         Height = h;
     }
 
+    internal void RefreshLanguage()
+    {
+        if (!IsVisible || Holding) return;
+        aiAnswers.Clear();
+        Render();
+    }
+
     void Render()
     {
         var offset = pageScroll?.VerticalOffset ?? 0;
@@ -942,13 +949,14 @@ public sealed class FlyoutWindow : CardWindow
         return box;
     }
 
-    void SaveSettings()
+    bool SaveSettings()
     {
-        try { watcher.Settings.Save(); }
+        try { watcher.Settings.Save(); return true; }
         catch (Exception ex)
         {
             outcome = L.T("Ayarlar diske yazılamadı: ", "Could not save settings: ") + ex.Message;
             Dispatcher.BeginInvoke(() => { if (IsVisible && detailsTab == DetailsTab.Settings) Render(); });
+            return false;
         }
     }
 
@@ -1046,16 +1054,18 @@ public sealed class FlyoutWindow : CardWindow
             option.PreviewMouseDown += (_, _) => Native.Activate(this);
             option.Checked += (_, _) =>
             {
-                watcher.Settings = watcher.Settings with { Language = value };
+                var previous = watcher.Settings;
+                watcher.Settings = previous with { Language = value };
                 outcome = null;
-                SaveSettings();
+                if (SaveSettings())
+                    Dispatcher.BeginInvoke(watcher.ApplyLanguage);
+                else
+                    watcher.Settings = previous;
             };
             languageOptions.Children.Add(option);
         }
         language.Children.Add(languageOptions);
         into.Children.Add(language);
-        into.Children.Add(Note(L.T("Dil değişikliği AgentBar yeniden açıldığında uygulanır.",
-            "Language changes apply when AgentBar restarts."), Theme.Tertiary, 10.5));
         var notify = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 2, 12, 2) };
         notify.Children.Add(Theme.Text(L.T("Kalıntı bildirimleri", "Leftover notifications"), 11.5, Theme.Primary));
         notify.Children.Add(PanelWindow.Switch(watcher.Settings.Notifications, on =>
