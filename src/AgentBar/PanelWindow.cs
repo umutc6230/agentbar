@@ -253,7 +253,9 @@ public sealed class PanelWindow : CardWindow
     }
 
     /// RAM, CPU and commit side by side: label, value, a thin bar; one summary line below.
-    static FrameworkElement SystemBlock(ScanResult scan)
+    FrameworkElement SystemBlock(ScanResult scan) => SystemBlock(scan, watcher.Awake);
+
+    static FrameworkElement SystemBlock(ScanResult scan, bool awakeNow)
     {
         var s = scan.System;
         var level = StripModel.From(scan, false).Level;
@@ -282,6 +284,7 @@ public sealed class PanelWindow : CardWindow
 
         var c = s.Capacity;
         var cap = c.Sessions is { } n ? L.T($"yeni oturum ~{n}", $"~{n} more sessions") : L.T("yeni oturum: veri az", "capacity: not enough data");
+        if (awakeNow) cap += L.T(" · uyku engelli", " · staying awake");
         var summary = Theme.Text(L.T($"{PanelRows.Gb(s.AvailablePhysical)} boş · ajanlar {L.Bytes(s.AgentPrivateBytes)} · {cap}",
             $"{PanelRows.Gb(s.AvailablePhysical)} free · agents {L.Bytes(s.AgentPrivateBytes)} · {cap}"), 11, Theme.Tertiary)
             .With(t =>

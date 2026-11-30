@@ -95,6 +95,38 @@ public class P1Tests : IDisposable
         Assert.DoesNotContain(found, a => a.Pid == 600);   // a word in an argument is not an agent
     }
 
+    [Theory]
+    [InlineData("pid_1234_luid_0x00000000_0x0000D1E1_phys_0_eng_0_engtype_3D", 1234)]
+    [InlineData("pid_88_luid_0x0_0x1_phys_0", 88)]
+    [InlineData("_Total", null)]
+    public void GpuInstanceNamesGiveThePid(string instance, int? pid) => Assert.Equal(pid, Gpu.Pid(instance));
+
+    [Fact]
+    public void GpuSamplingNeverThrows()
+    {
+        using var g = new Gpu();
+        Assert.Empty(g.Sample());   // first sample primes the counters
+        Thread.Sleep(300);
+        Assert.All(g.Sample(), kv => Assert.InRange(kv.Value.Util, 0, 100));
+    }
+
+    [Fact]
+    public void KeepAwakeSetsAndReleases()
+    {
+        using var k = new KeepAwake();
+        k.Set(true);
+        Assert.True(k.Held);
+        k.Set(false);
+        Assert.False(k.Held);
+    }
+
+    [Fact]
+    public void GpuShowsAsATagOnlyWhenItMatters()
+    {
+        Assert.DoesNotContain(PanelRows.Tags(S(), null, gpu: (0, 0)), t => t.Text.StartsWith("GPU"));
+        Assert.Contains(PanelRows.Tags(S(), null, gpu: (62, 4L << 30)), t => t.Text.StartsWith("GPU") && t.Sev == Severity.Warn);
+    }
+
     [Fact]
     public void CustomAgentRulesBecomeSignatures()
     {

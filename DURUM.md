@@ -105,6 +105,10 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
   DOGRULANMADI: hook uctan uca (kullanicinin settings.json'una kurulmadi; kullanici Ayrintilar'dan kurar),
   WSL (makinede calisan dagitim denenmedi), "One getir" elle.
   Kapsam disi: Codex/OpenCode olaylari, GPU, managed launch/Job Object, uyku engelleme, dosya temizligi.
+- [x] Kalan (kullanici 2026-11-30, test 118/118, kuruldu "eksik kalanlara devam"): Power.cs uyku engelleme (istege bagli, ajan Calisiyor iken
+  PowerSetRequest SystemRequired, bitince birak), Gpu.cs (PDH: GPU Engine Utilization + GPU Process Memory
+  Dedicated, pid bazli; oturum etiketi ve servis satiri). Atlananlar: Codex notify (yalniz tur bitti), managed
+  launch, dosya temizligi, AI aciklama.
 - Calisan surec: kurulu AgentBar.exe acik; derlemeden once Stop-Process -Name AgentBar.
 
 ## Acik sorunlar

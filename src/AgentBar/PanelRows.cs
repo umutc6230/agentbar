@@ -36,7 +36,8 @@ public static class PanelRows
             .OrderByDescending(s => idleFor(s.Key)).ToList();
 
     /// Risk tags for one live session, worst first, so the user can judge before closing it.
-    public static List<(string Text, Severity Sev)> Tags(SessionView s, TimeSpan? idle, HookState? hook = null, int sameProject = 0)
+    public static List<(string Text, Severity Sev)> Tags(SessionView s, TimeSpan? idle, HookState? hook = null, int sameProject = 0,
+        (double Util, long Vram)? gpu = null)
     {
         var tags = new List<(string, Severity)>();
         var state = State(s, idle, hook);
@@ -49,6 +50,8 @@ public static class PanelRows
         if (s.ImageOnly) tags.Add((L.T("Zayıf kanıt", "Weak evidence"), Severity.Warn));
         foreach (var p in s.Ports.Where(p => p.Proto == "tcp" && p.Class == AddressClass.Loopback).Take(3))
             tags.Add(($":{p.Port}", Severity.Info));
+        if (gpu is { } g && (g.Util >= 1 || g.Vram >= 256L << 20))
+            tags.Add(($"GPU %{g.Util:F0}" + (g.Vram > 0 ? $" · VRAM {L.Bytes(g.Vram)}" : ""), g.Util >= 50 ? Severity.Warn : Severity.Info));
         if (hook?.Project is { } project) tags.Add(("📁 " + project, Severity.Info));
         return tags;
     }

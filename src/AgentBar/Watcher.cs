@@ -7,7 +7,8 @@ namespace AgentBar;
 /// settings.json: what the user changed. Hard guards are not here: they cannot be relaxed.
 /// <param name="CustomAgents">The user's own agents as "image.exe=Name" (matched by file name only).</param>
 /// <param name="Wsl">Look inside running WSL distributions (off by default; starts no distribution).</param>
-public sealed record Settings(List<string> ProtectedImages, bool Notifications, List<string>? CustomAgents = null, bool Wsl = false)
+/// <param name="KeepAwake">Keep the PC from sleeping while an agent works (off by default).</param>
+public sealed record Settings(List<string> ProtectedImages, bool Notifications, List<string>? CustomAgents = null, bool Wsl = false, bool KeepAwake = false)
 {
     static string FilePath => Path.Combine(AppData.Dir, "settings.json");
 
@@ -78,6 +79,17 @@ public sealed class Watcher
     public IReadOnlyList<ResidueCandidate> Residues { get; private set; } = [];
     public IReadOnlyDictionary<ProcId, HookState> HookStates { get; private set; } = new Dictionary<ProcId, HookState>();
     public IReadOnlyList<WslAgent> WslAgents { get; private set; } = [];
+    readonly Gpu gpu = new();
+    readonly KeepAwake awake = new();
+    public IReadOnlyDictionary<int, (double Util, long Vram)> GpuByPid { get; private set; } = new Dictionary<int, (double, long)>();
+    public bool Awake => awake.Held;
+
+    /// The session's GPU use: busiest process engine % summed (capped at 100) and dedicated VRAM; null if unknown.
+    public (double Util, long Vram)? GpuFor(SessionView s)
+    {
+        var hits = s.Processes.Where(p => GpuByPid.ContainsKey(p.Pid)).Select(p => GpuByPid[p.Pid]).ToList();
+        return hits.Count == 0 ? null : (Math.Min(100, hits.Sum(h => h.Util)), hits.Sum(h => h.Vram));
+    }
     DateTime lastWsl = DateTime.MinValue;
 
     /// What Claude Code's hook last said about this session, if hooks are installed.
@@ -109,7 +121,12 @@ public sealed class Watcher
 
     public void Start() => Task.Run(Loop);
 
-    public void Stop() => stop.Cancel();
+    public void Stop()
+    {
+        stop.Cancel();
+        awake.Dispose();   // never leave a power request behind
+        gpu.Dispose();
+    }
 
     /// Ends the current wait: the next scan starts now (one loop, never a second one).
     public void ScanNow() => wait.Cancel();
@@ -132,6 +149,7 @@ public sealed class Watcher
             ScanResult? result = null;
             IReadOnlyList<ResidueCandidate>? found = null;
             Dictionary<ProcId, HookState>? hooks = null;
+            Dictionary<int, (double, long)>? gpuNow = null;
             IReadOnlyList<WslAgent>? wsl = null;
             string? error = null;
             try
@@ -139,6 +157,7 @@ public sealed class Watcher
                 result = Scanner.Run(Settings.Signatures(), cpu: cpu, sessionPeaks: state.SessionPeaks);
                 found = residues.Update(result, DateTime.UtcNow, Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase));
                 hooks = Hooks.Read(result.All);
+                gpuNow = gpu.Sample();
                 if (Settings.Wsl && DateTime.UtcNow - lastWsl > TimeSpan.FromSeconds(30))
                 {
                     lastWsl = DateTime.UtcNow;
@@ -159,6 +178,9 @@ public sealed class Watcher
                     Residues = found ?? [];
                     HookStates = hooks ?? HookStates;
                     WslAgents = wsl ?? WslAgents;
+                    GpuByPid = gpuNow ?? GpuByPid;
+                    var anyWorking = result.Sessions.Any(s => s.Kind == AgentKind.Agent && PanelRows.State(s, IdleFor(s.Key), HookFor(s)) == SessionState.Working);
+                    awake.Set(Settings.KeepAwake && anyWorking);
                     LastOkUtc = result.AtUtc;
                 }
                 Error = error;

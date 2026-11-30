@@ -186,7 +186,7 @@ public sealed class FlyoutWindow : CardWindow
             $"PID {s.RootPid} · started {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} ago · {s.Processes.Count} processes · CPU {PanelRows.Cpu(s.Cpu)}"), 11, Theme.Secondary)
             .With(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
         var tags = new WrapPanel();
-        foreach (var (text, sev) in PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s))) tags.Children.Add(Chip(text, sev));
+        foreach (var (text, sev) in PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s), watcher.GpuFor(s))) tags.Children.Add(Chip(text, sev));
         sp.Children.Add(tags);
 
         if (planKey == s.Key && stage != Stage.None) { sp.Children.Add(ConfirmBlock()); return sp; }
@@ -392,6 +392,8 @@ public sealed class FlyoutWindow : CardWindow
             Grid.SetColumn(ram, 1);
             top.Children.Add(ram);
             sp.Children.Add(top);
+            if (watcher.GpuFor(s) is { } g && (g.Util >= 1 || g.Vram > 0))
+                sp.Children.Add(Theme.Text($"GPU %{g.Util:F0} · VRAM {L.Bytes(g.Vram)}", 11, Theme.Primary));
             sp.Children.Add(Theme.Text(L.T($"PID {s.RootPid} · {s.Processes.Count} süreç · paylaşılan servis, kalıntı sayılmaz",
                 $"PID {s.RootPid} · {s.Processes.Count} processes · shared service, never a leftover"), 11, Theme.Secondary).With(t => t.TextWrapping = TextWrapping.Wrap));
             var key = "svc:" + s.Key;
@@ -639,6 +641,18 @@ public sealed class FlyoutWindow : CardWindow
             Render();
         }));
         into.Children.Add(wsl);
+        var awake = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
+        awake.Children.Add(Theme.Text(L.T("Ajan çalışırken uykuya geçme", "Stay awake while an agent works"), 11.5, Theme.Primary));
+        awake.Children.Add(PanelWindow.Switch(watcher.Settings.KeepAwake, on =>
+        {
+            watcher.Settings = watcher.Settings with { KeepAwake = on };
+            try { watcher.Settings.Save(); } catch (Exception) { }
+            watcher.ScanNow();
+            Render();
+        }));
+        into.Children.Add(awake);
+        into.Children.Add(Note(L.T("Yalnız bir ajan çalışırken (CPU kullanırken) uyku engellenir; ekran kapanabilir. İş bitince ya da AgentBar kapanınca serbest bırakılır.",
+            "Sleep is blocked only while an agent works (uses CPU); the display may still turn off. Released when work stops or AgentBar quits."), Theme.Tertiary, 10.5));
         into.Children.Add(Note(L.T("Yalnız çalışan dağıtımlara bakar, kapalı olanı başlatmaz. Salt okunur.", "Only running distributions; never starts one. Read only."), Theme.Tertiary, 10.5));
 
         into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
