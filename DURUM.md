@@ -25,15 +25,24 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   (xUnit, 2 test), app.manifest + Program.Out LimitBar'dan, THIRD_PARTY_NOTICES.md, ci.yml (build+test).
   Yerelde build 0 uyari, test 2/2. Tek ornek mutex ve release job'u serit/paketleme ile (M1, AB-015) gelecek.
 - [ ] Uygulama ikonu yok (app-icon-design skill'i ile, M1'de)
-- [ ] M0 toplayici (AB-002..AB-008)
+- [x] AB-002 surec toplayici (test 7/7, 3 kosuda kararli; 10 tarama ortalamasi < 50 ms assert'i geciyor): src/AgentBar/Processes.cs (`ProcId`, `ProcInfo`, `Processes.Snapshot()` tek
+  NtQuerySystemInformation(5) cagrisi, x64 ofsetleri), `ProcInfo.IsParentOf` (ctime kurali).
+  Testler tests/AgentBar.Tests/ProcessesTests.cs: kendi surecini System.Diagnostics.Process ile capraz kontrol,
+  baslatilan ping cocugunun ParentPid'i, sentetik PID yeniden kullanimi, 10 taramanin ortalamasi < 50 ms.
+  Dogrulama: `dotnet test -c Release`.
+- [ ] M0 toplayici (AB-003..AB-008)
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
 
 ## Siradaki adim
-- AB-002: `ProcInfo` + `NtQuerySystemInformation(SystemProcessInformation)` toplayici; PID+ctime testleri,
-  500 surecte tarama < 50 ms (PRD 7.1, 15.1).
+- AB-003: aday surecler icin tam yol (`QueryFullProcessImageName`) + komut satiri
+  (`NtQueryInformationProcess` ProcessCommandLineInformation=60), PROCESS_QUERY_LIMITED_INFORMATION; erisim
+  reddi tire, komut satiri saklanmaz/loglanmaz (PRD 7.1 FR-D02, 7.10 FR-G02).
+
+## Acik sorunlar
+- GitHub Actions calismiyor: hesap odemesi/harcama limiti (job hic baslamiyor). Kullanici Billing'den duzeltecek.
 
 ## Dokunulmayacak kararlar
 - Onaysiz surec kapatma yok; hard guard'lar ayarlardan gevsetilemez.
