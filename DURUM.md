@@ -82,7 +82,7 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   gecmisi sil, ayarlar, hakkinda). settings.json + state.json (tepe bellek -> kapasite).
 - [x] AB-015 ci.yml release job (v* etiketi), README (kurulum, guvenli kapatma, gizlilik, kaldirma),
   %LOCALAPPDATA%\Programs\AgentBar\AgentBar.exe (fd, 500 KB) MSIX disindan kuruldu ve oradan calisiyor.
-- Test 99/99. DOGRULANMADI: acik tema, dikey gorev cubugu, LimitBar yan yana, kapatma akisinin gercek bir
+- Test 105/105. Acik tema ekran goruntusuyle dogrulandi (sonra koyuya geri alindi). Servis/port kapatma (servis yalniz bilerek secilince), oturum durumu (Calisiyor / Bosta / Izleniyor), bostaki oturumlari toplu kapatma (30+ dk, liste duzenlenebilir), bosta sureleri state.json ile yeniden baslatmaya dayanikli. DOGRULANMADI: dikey gorev cubugu (Windows 11 desteklemiyor), LimitBar yan yana, kapatma akisinin gercek bir
   ajan kalintisinda elle denenmesi (yalniz test fixture'lari kapatildi), CI (GitHub fatura sorunu).
 - Bilinen sinir: Ctrl+C, yeni surec grubunda baslamis surecin alt surecleri tarafindan yok sayilir; nazik
   kapatma cogu dev server'da NeedsForce'a duser (README'de yazili).

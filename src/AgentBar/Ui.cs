@@ -23,7 +23,7 @@ public static class Theme
 
     public static Brush Primary => Fg(Light ? 0.85 : 0.92);
     public static Brush Secondary => Fg(0.55);
-    public static Brush Tertiary => Fg(0.3);
+    public static Brush Tertiary => Fg(Light ? 0.48 : 0.36);   // AA-ish on both panel backgrounds
     public static Brush Hot => Solid(Light ? Color.FromRgb(0xFF, 0x3B, 0x30) : Color.FromRgb(0xFF, 0x45, 0x3A));
     public static Brush Warn => Solid(Light ? Color.FromRgb(0xC9, 0x6A, 0x00) : Color.FromRgb(0xFF, 0x9F, 0x0A));
     public static Brush Accent => Solid(Light ? Color.FromRgb(0x00, 0x7A, 0xFF) : Color.FromRgb(0x0A, 0x84, 0xFF));

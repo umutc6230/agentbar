@@ -12,26 +12,33 @@ public static class Guard
         "System", "System Idle Process", "Registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
         "services.exe", "lsass.exe", "svchost.exe", "dwm.exe", "explorer.exe", "fontdrvhost.exe", "sihost.exe",
         "ctfmon.exe", "conhost.exe", "OpenConsole.exe", "WindowsTerminal.exe", "audiodg.exe", "spoolsv.exe",
-        // shared tools that agents talk to but do not own
+    };
+
+    /// Shared tools: never a leftover and never closed by accident, but a service the user picks on purpose
+    /// (Ollama from the services card) may be closed.
+    static readonly HashSet<string> SharedTools = new(StringComparer.OrdinalIgnoreCase)
+    {
         "ollama.exe", "ollama app.exe", "Code.exe", "Cursor.exe", "Docker Desktop.exe", "com.docker.backend.exe",
         "ssh-agent.exe", "Claude.exe", "ChatGPT.exe",
     };
 
     /// Never a target: OS and shell processes, shared tools, ourselves, other users' sessions.
-    public static bool AlwaysProtected(ProcInfo p, ISet<string>? userProtected = null) =>
+    public static bool AlwaysProtected(ProcInfo p, ISet<string>? userProtected = null, bool serviceChosen = false) =>
         p.Pid is 0 or 4 || p.Pid == Environment.ProcessId || p.SessionId != OwnSession || p.SessionId == 0
-        || System_.Contains(p.Image) || userProtected?.Contains(p.Image) == true;
+        || System_.Contains(p.Image) || !serviceChosen && SharedTools.Contains(p.Image) || userProtected?.Contains(p.Image) == true;
 
     static readonly int OwnSession = System.Diagnostics.Process.GetCurrentProcess().SessionId;
 
     /// Why this process may not be closed now, or null.
     public static string? Blocked(ProcInfo p, ProcDetail? detail, ScanResult scan, string? allowSession, ISet<string>? userProtected = null)
     {
-        if (AlwaysProtected(p, userProtected)) return L.T("Korumalı süreç (sistem, kabuk ya da paylaşılan araç)", "Protected process (system, shell or shared tool)");
+        var owners = scan.Sessions.Where(s => s.Processes.Any(x => x.Id == p.Id)).ToList();
+        // a service the user picked on purpose: its own shared-tool processes may close, nothing else changes
+        var serviceChosen = allowSession != null && owners.Any(s => s.Key == allowSession && s.Kind == AgentKind.Service);
+        if (AlwaysProtected(p, userProtected, serviceChosen)) return L.T("Korumalı süreç (sistem, kabuk ya da paylaşılan araç)", "Protected process (system, shell or shared tool)");
         if (detail == null) return L.T("Süreç artık yok ya da başka bir süreç oldu", "The process is gone or is now a different process");
         if (detail.AccessDenied) return L.T("Erişim yok (başka kullanıcı ya da yükseltilmiş)", "Access denied (another user or elevated)");
-        var owners = scan.Sessions.Where(s => s.Processes.Any(x => x.Id == p.Id)).ToList();
-        if (owners.Any(s => s.Kind == AgentKind.Service)) return L.T("Paylaşılan servise ait", "Belongs to a shared service");
+        if (owners.Any(s => s.Kind == AgentKind.Service && s.Key != allowSession)) return L.T("Paylaşılan servise ait", "Belongs to a shared service");
         if (owners.Any(s => s.Key != allowSession)) return L.T("Başka canlı bir oturuma bağlı", "Belongs to another live session");
         return null;
     }
@@ -58,7 +65,8 @@ public static class Actions
     {
         var tree = new ProcTree(scan.All);
         var nodes = new List<ProcInfo> { target };
-        nodes.AddRange(tree.Descendants(target.Id).Where(p => !Guard.AlwaysProtected(p, userProtected) || p.Image is "conhost.exe" or "OpenConsole.exe"));
+        var serviceChosen = sessionKey != null && scan.Sessions.Any(s => s.Key == sessionKey && s.Kind == AgentKind.Service);
+        nodes.AddRange(tree.Descendants(target.Id).Where(p => !Guard.AlwaysProtected(p, userProtected, serviceChosen) || p.Image is "conhost.exe" or "OpenConsole.exe"));
         var pids = nodes.Select(n => n.Pid).ToHashSet();
         var ports = scan.Endpoints.Where(e => e.IsListener && pids.Contains(e.Pid)).Select(e => e.LocalPort).Distinct().Order().ToList();
         var blocked = Guard.Blocked(target, ProcDetails.Read(target.Id), scan, sessionKey, userProtected);

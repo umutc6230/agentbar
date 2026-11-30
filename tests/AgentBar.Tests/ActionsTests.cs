@@ -76,6 +76,20 @@ public class ResidueTests
         Assert.NotNull(Guard.Blocked(Vite with { Pid = Environment.ProcessId }, alive, scan, "c"));
         Assert.NotNull(Guard.Blocked(Vite, alive, scan, "c", new HashSet<string>(["node.exe"], StringComparer.OrdinalIgnoreCase)));
     }
+
+    [Fact]
+    public void AServiceClosesOnlyWhenChosenOnPurpose()
+    {
+        var ollama = P(40, 10, 400, "ollama.exe");
+        var runner = P(41, 40, 410, "ollama.exe");
+        var scan = Scan([Term, Claude, ollama, runner], S("c", AgentKind.Agent, Claude), S("svc", AgentKind.Service, ollama, runner));
+        var alive = new ProcDetail("x", null, false);
+        Assert.NotNull(Guard.Blocked(ollama, alive, scan, null));      // never by accident
+        Assert.NotNull(Guard.Blocked(ollama, alive, scan, "c"));       // nor as part of an agent session
+        Assert.Null(Guard.Blocked(ollama, alive, scan, "svc"));        // the user picked this service
+        Assert.True(Guard.AlwaysProtected(ollama));                     // and it is never a leftover
+        Assert.NotNull(Guard.Blocked(Term, alive, scan, "svc"));       // the shell stays protected even then
+    }
 }
 
 /// Real processes: only ping.exe children this test starts itself.

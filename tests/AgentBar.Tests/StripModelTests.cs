@@ -80,6 +80,34 @@ public class TagTests
     }
 
     [Fact]
-    public void UnknownIdleTimeAddsNoIdleTag() =>
-        Assert.Empty(PanelRows.Tags(S(0, GiB), null));
+    public void UnknownIdleTimeIsWatchingNotIdle()
+    {
+        var tags = PanelRows.Tags(S(0, GiB), null);
+        Assert.Equal(SessionState.Watching, PanelRows.State(S(0, GiB), null));
+        Assert.Single(tags);
+    }
+
+    [Theory]
+    [InlineData(12.0, 60, SessionState.Working)]   // CPU right now
+    [InlineData(0.0, 1, SessionState.Working)]     // busy a minute ago
+    [InlineData(0.0, 3, SessionState.Watching)]    // quiet, but not long enough to call it idle
+    [InlineData(0.0, 6, SessionState.Idle)]
+    public void StateFollowsCpuAndQuietTime(double cpu, int idleMinutes, SessionState expected) =>
+        Assert.Equal(expected, PanelRows.State(S(cpu, GiB), TimeSpan.FromMinutes(idleMinutes)));
+
+    [Fact]
+    public void BulkListTakesOnlyLongIdleAgentSessions()
+    {
+        SessionView K(string key, AgentKind kind = AgentKind.Agent, double cpu = 0) =>
+            new(key, "claude-code", "Claude Code", kind, false, 1, DateTime.UtcNow, null, cpu, GiB, 0, [], []);
+        var scan = new ScanResult(DateTime.UtcNow, 1, 1, new SystemView(16 * GiB, 8 * GiB, 0, 32 * GiB, 0, 0, 0, new CapacityEstimate(null, GiB, 0, 0, null)),
+            [K("old"), K("older"), K("recent"), K("busy", cpu: 9), K("ollama", AgentKind.Service), K("unknown")]);
+        var idle = new Dictionary<string, TimeSpan>
+        {
+            ["old"] = TimeSpan.FromMinutes(45), ["older"] = TimeSpan.FromHours(3), ["recent"] = TimeSpan.FromMinutes(10),
+            ["busy"] = TimeSpan.FromHours(2), ["ollama"] = TimeSpan.FromHours(5),
+        };
+        var list = PanelRows.BulkIdle(scan, k => idle.TryGetValue(k, out var v) ? v : null);
+        Assert.Equal(["older", "old"], list.Select(s => s.Key));   // longest idle first; never services, busy or unknown
+    }
 }

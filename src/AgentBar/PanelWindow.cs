@@ -184,6 +184,14 @@ public sealed class PanelWindow : CardWindow
         foreach (var g in agents.OrderByDescending(g => g.Sum(s => s.PrivateBytes)))
             col.Children.Add(AgentRow(g.Key, g.ToList()));
 
+        var idle = PanelRows.BulkIdle(scan, watcher.IdleFor);
+        if (idle.Count > 0)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            line.Children.Add(Theme.Text(L.T($"Boştaki {idle.Count} oturumu kapat...", $"Close {idle.Count} idle sessions..."), 12, Theme.Hot, FontWeights.SemiBold));
+            line.Children.Add(Theme.Text($"  {L.Bytes(idle.Sum(s => s.PrivateBytes))}", 11.5, Theme.Secondary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+            col.Children.Add(Row(line, () => Flyout.Open(FlyoutWindow.Page.Idle, null)).With(r => r.Margin = new Thickness(6, 2, 6, 0)));
+        }
         if (residues.Count > 0 || services.Count > 0) col.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 4)));
         if (residues.Count > 0)
         {
@@ -291,6 +299,13 @@ public sealed class PanelWindow : CardWindow
         g.Children.Add(Marks.Image(agent, first.Name, 14, AgentColour(agent)).With(m => { m.Margin = new Thickness(0, 0, 8, 0); m.VerticalAlignment = VerticalAlignment.Center; }));
         var name = Theme.Text(first.Name, 12.5, Theme.Primary, FontWeights.SemiBold).With(t => t.VerticalAlignment = VerticalAlignment.Center);
         if (sessions.Count > 1) name.Inlines.Add(new System.Windows.Documents.Run($"  ×{sessions.Count}") { Foreground = Theme.Secondary, FontWeight = FontWeights.Normal });
+        var states = sessions.Select(s => PanelRows.State(s, watcher.IdleFor(s.Key))).ToList();
+        int working = states.Count(x => x == SessionState.Working), idleN = states.Count(x => x == SessionState.Idle);
+        var parts = new List<string>();
+        if (working > 0) parts.Add(L.T($"{working} çalışıyor", $"{working} working"));
+        if (idleN > 0) parts.Add(L.T($"{idleN} boşta", $"{idleN} idle"));
+        if (parts.Count > 0)
+            name.Inlines.Add(new System.Windows.Documents.Run("  " + string.Join(" · ", parts)) { Foreground = Theme.Tertiary, FontWeight = FontWeights.Normal, FontSize = 10.5 });
         var worst = sessions.SelectMany(s => PanelRows.Tags(s, watcher.IdleFor(s.Key))).Select(t => t.Sev).DefaultIfEmpty(Severity.Info).Max();
         if (worst > Severity.Info)
             name.Inlines.Add(new System.Windows.Documents.Run("  ●") { Foreground = worst == Severity.Danger ? Theme.Hot : Theme.Warn, FontSize = 9 });

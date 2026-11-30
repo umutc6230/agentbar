@@ -20,8 +20,10 @@ public sealed record Settings(List<string> ProtectedImages, bool Notifications)
     public void Save() => AppData.WriteAtomic(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
 }
 
-/// state.json: peak memory of finished agent sessions, for the capacity estimate (PRD 7.4). Nothing else.
-public sealed record SavedState(List<long> SessionPeaks)
+/// state.json: peak memory of finished agent sessions (capacity estimate, PRD 7.4) and when each live
+/// session last used CPU, so idle times survive a restart. Keys are agent:pid:creation-time, so a reused PID
+/// never inherits an old entry.
+public sealed record SavedState(List<long> SessionPeaks, Dictionary<string, DateTime>? LastActive = null)
 {
     const int Keep = 50;
     static string FilePath => Path.Combine(AppData.Dir, "state.json");
@@ -36,6 +38,11 @@ public sealed record SavedState(List<long> SessionPeaks)
     {
         SessionPeaks.Add(peak);
         if (SessionPeaks.Count > Keep) SessionPeaks.RemoveRange(0, SessionPeaks.Count - Keep);
+        Save();
+    }
+
+    public void Save()
+    {
         try { AppData.WriteAtomic(FilePath, JsonSerializer.Serialize(this)); } catch (Exception) { }
     }
 }
@@ -50,7 +57,8 @@ public sealed class Watcher
     readonly CpuSampler cpu = new();
     readonly CancellationTokenSource stop = new();
     readonly ResidueTracker residues = new();
-    readonly SavedState state = SavedState.Load();
+    SavedState state = SavedState.Load();
+    DateTime lastSave = DateTime.MinValue;
     readonly Dictionary<string, (DateTime FirstSeen, DateTime LastActive, long Peak)> activity = [];
     readonly DateTime startedUtc = DateTime.UtcNow;
 
@@ -80,7 +88,7 @@ public sealed class Watcher
 
     /// How long the session has used under 0.5 % CPU; null until it has been watched for a while.
     public TimeSpan? IdleFor(string key) =>
-        activity.TryGetValue(key, out var a) && DateTime.UtcNow - startedUtc > TimeSpan.FromMinutes(1)
+        activity.TryGetValue(key, out var a) && (DateTime.UtcNow - startedUtc > TimeSpan.FromMinutes(1) || a.FirstSeen < startedUtc)
             ? DateTime.UtcNow - a.LastActive
             : null;
 
@@ -124,7 +132,10 @@ public sealed class Watcher
         var live = scan.Sessions.Where(s => s.Kind == AgentKind.Agent).ToDictionary(s => s.Key);
         foreach (var s in live.Values)
         {
-            var a = activity.TryGetValue(s.Key, out var x) ? x : (FirstSeen: now, LastActive: now, Peak: 0L);
+            // a session known from before a restart keeps its last-active time (FirstSeen marks it as restored)
+            var a = activity.TryGetValue(s.Key, out var x) ? x
+                : state.LastActive?.TryGetValue(s.Key, out var saved) == true && saved <= now ? (FirstSeen: startedUtc.AddTicks(-1), LastActive: saved, Peak: 0L)
+                : (FirstSeen: now, LastActive: now, Peak: 0L);
             if (s.Cpu is null or > ActiveCpu) a.LastActive = now;
             a.Peak = Math.Max(a.Peak, s.PrivateBytes);
             activity[s.Key] = a;
@@ -134,6 +145,12 @@ public sealed class Watcher
             // only sessions watched for a while say something about a typical session
             if (now - activity[gone].FirstSeen > TimeSpan.FromMinutes(2)) state.Add(activity[gone].Peak);
             activity.Remove(gone);
+        }
+        if (now - lastSave > TimeSpan.FromMinutes(1))
+        {
+            lastSave = now;
+            state = state with { LastActive = activity.ToDictionary(kv => kv.Key, kv => kv.Value.LastActive) };
+            state.Save();
         }
     }
 }

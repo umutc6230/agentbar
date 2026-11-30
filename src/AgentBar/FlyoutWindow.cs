@@ -12,7 +12,7 @@ namespace AgentBar;
 /// never in a system dialog.
 public sealed class FlyoutWindow : CardWindow
 {
-    public enum Page { Agent, Residues, Services, Details }
+    public enum Page { Agent, Residues, Services, Details, Idle }
 
     enum Stage { None, Confirm, Running, NeedsForce, ConfirmForce, Done }
 
@@ -29,6 +29,12 @@ public sealed class FlyoutWindow : CardWindow
     string? outcome;
     bool confirmPurge;
 
+    // bulk close of idle sessions
+    enum Bulk { None, Confirm, Running, Done }
+    Bulk bulk;
+    readonly HashSet<string> bulkSkip = [];
+    string? bulkOutcome;
+
     public FlyoutWindow(Watcher watcher, PanelWindow panel) : base(318, "AgentBar details")
     {
         this.watcher = watcher;
@@ -43,7 +49,7 @@ public sealed class FlyoutWindow : CardWindow
     }
 
     /// True while a confirmation is waiting: the panel must stay open.
-    public bool Holding => IsVisible && stage is Stage.Confirm or Stage.ConfirmForce or Stage.Running or Stage.NeedsForce;
+    public bool Holding => IsVisible && (stage is Stage.Confirm or Stage.ConfirmForce or Stage.Running or Stage.NeedsForce || bulk is Bulk.Confirm or Bulk.Running);
 
     public void Open(Page p, string? agentId)
     {
@@ -55,6 +61,9 @@ public sealed class FlyoutWindow : CardWindow
         plan = null;
         outcome = null;
         confirmPurge = false;
+        bulk = Bulk.None;
+        bulkSkip.Clear();
+        bulkOutcome = null;
         Render();
         Show();
         PlaceBeside();
@@ -107,6 +116,7 @@ public sealed class FlyoutWindow : CardWindow
             Page.Agent => scan?.Sessions.FirstOrDefault(s => s.Agent == agent)?.Name ?? agent ?? "",
             Page.Residues => L.T("Kalıntı adayları", "Leftover candidates"),
             Page.Services => L.T("Servisler ve portlar", "Services and ports"),
+            Page.Idle => L.T("Boştaki oturumlar", "Idle sessions"),
             _ => L.T("Ayrıntılar", "Details"),
         };
         var head = new Grid { Margin = new Thickness(12, 8, 8, 7) };
@@ -128,6 +138,7 @@ public sealed class FlyoutWindow : CardWindow
                 case Page.Agent: AgentPage(scan, content); break;
                 case Page.Residues: ResiduePage(scan, content); break;
                 case Page.Services: ServicePage(scan, content); break;
+                case Page.Idle: IdlePage(scan, content); break;
                 default: DetailsPage(content); break;
             }
         }
@@ -303,6 +314,9 @@ public sealed class FlyoutWindow : CardWindow
         var names = p.Tree.GroupBy(x => x.Image).Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key);
         sp.Children.Add(Theme.Text(L.T($"Kapanacak {p.Tree.Count} süreç: ", $"{p.Tree.Count} processes close: ") + string.Join(", ", names), 11, Theme.Secondary)
             .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
+        if (planKey?.StartsWith("svc:") == true)
+            sp.Children.Add(Theme.Text(L.T("Paylaşılan servis: diğer ajanlar bunu kullanıyor olabilir.", "Shared service: other agents may be using it."), 11, Theme.Hot)
+                .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
         if (p.Ports.Count > 0)
             sp.Children.Add(Theme.Text(L.T($"Boşalacak port: {string.Join(", ", p.Ports)}", $"Ports freed: {string.Join(", ", p.Ports)}"), 11, Theme.Secondary));
         sp.Children.Add(Theme.Text(force
@@ -373,6 +387,12 @@ public sealed class FlyoutWindow : CardWindow
             sp.Children.Add(top);
             sp.Children.Add(Theme.Text(L.T($"PID {s.RootPid} · {s.Processes.Count} süreç · paylaşılan servis, kalıntı sayılmaz",
                 $"PID {s.RootPid} · {s.Processes.Count} processes · shared service, never a leftover"), 11, Theme.Secondary).With(t => t.TextWrapping = TextWrapping.Wrap));
+            var key = "svc:" + s.Key;
+            if (planKey == key && stage != Stage.None) sp.Children.Add(ConfirmBlock());
+            else if (scan.All.FirstOrDefault(p => p.Id == s.Processes[0].Id) is { } root)
+                sp.Children.Add(Button(L.T("Servisi kapat...", "Close service..."),
+                    () => StartPlan(Actions.Plan(root, $"{s.Name} PID {s.RootPid}", s.Key, scan, DateTime.UtcNow, UserProtected()), key),
+                    Theme.Hot, !Holding).With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-7, 2, 0, 0); }));
             into.Children.Add(sp);
         }
         var ports = scan.Sessions.SelectMany(s => s.Ports.Where(p => p.Proto == "tcp").Select(p => (s, p))).OrderBy(x => x.p.Port).ToList();
@@ -385,7 +405,18 @@ public sealed class FlyoutWindow : CardWindow
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(54) });
             g.ColumnDefinitions.Add(new ColumnDefinition());
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.Children.Add(Theme.Text($":{p.Port}", 12, Theme.Primary, FontWeights.Medium));
+            var portKey = $"port:{p.Pid}:{p.Port}";
+            if (scan.All.FirstOrDefault(x => x.Pid == p.Pid) is { } owner)
+            {
+                var close = Button(L.T("Kapat", "Close"), () =>
+                    StartPlan(Actions.Plan(owner, $":{p.Port} {owner.Image} PID {owner.Pid}", s.Key, scan, DateTime.UtcNow, UserProtected()), portKey),
+                    Theme.Hot, !Holding);
+                close.ToolTip = L.T("Portu tutan süreci (ve altındakileri) kapatır.", "Closes the process holding the port (and what it started).");
+                Grid.SetColumn(close, 3);
+                g.Children.Add(close);
+            }
             var o = Theme.Text($"{s.Name} · {p.Pid}", 11, Theme.Secondary).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.VerticalAlignment = VerticalAlignment.Center; });
             Grid.SetColumn(o, 1);
             g.Children.Add(o);
@@ -397,7 +428,105 @@ public sealed class FlyoutWindow : CardWindow
             Grid.SetColumn(c, 2);
             g.Children.Add(c);
             into.Children.Add(g);
+            if (planKey == portKey && stage != Stage.None) into.Children.Add(ConfirmBlock().With(b => b.Margin = new Thickness(12, 2, 12, 4)));
         }
+    }
+
+    // MARK: idle sessions, closed in one go
+
+    void IdlePage(ScanResult scan, StackPanel into)
+    {
+        var all = PanelRows.BulkIdle(scan, watcher.IdleFor);
+        var limit = PanelRows.Age(PanelRows.BulkIdleAfter);
+        into.Children.Add(Note(L.T($"Tüm ajanlarda en az {limit} CPU kullanmayan oturumlar. Kalmasını istediklerinin işaretini kaldır.",
+            $"Sessions of every agent with no CPU use for at least {limit}. Untick the ones to keep."), Theme.Tertiary, 11));
+        if (all.Count == 0 && bulk != Bulk.Done) { into.Children.Add(Note(L.T("Şu an uzun süredir boşta oturum yok.", "No long-idle sessions right now."))); return; }
+        foreach (var s in all)
+        {
+            var on = !bulkSkip.Contains(s.Key);
+            var idle = watcher.IdleFor(s.Key) ?? TimeSpan.Zero;
+            var row = new Grid { Margin = new Thickness(12, 3, 12, 3), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(Theme.Text(on ? "☑" : "☐", 14, on ? Theme.Hot : Theme.Secondary).With(t => t.Margin = new Thickness(0, -1, 8, 0)));
+            var text = new StackPanel();
+            text.Children.Add(Theme.Text(s.Launcher is { } l ? $"{s.Name} · {l}" : s.Name, 12, Theme.Primary, FontWeights.SemiBold));
+            text.Children.Add(Theme.Text(L.T($"PID {s.RootPid} · {PanelRows.Age(idle)} boşta · {s.Processes.Count} süreç",
+                $"PID {s.RootPid} · idle {PanelRows.Age(idle)} · {s.Processes.Count} processes"), 11, Theme.Secondary));
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            var ram = Theme.Text(L.Bytes(s.PrivateBytes), 12, Theme.Primary);
+            Grid.SetColumn(ram, 2);
+            row.Children.Add(ram);
+            System.Windows.Automation.AutomationProperties.SetName(row, (on ? "seçili: " : "seçili değil: ") + s.Name + " " + s.RootPid);
+            if (bulk is Bulk.None or Bulk.Confirm)
+                row.MouseLeftButtonUp += (_, _) => { if (!bulkSkip.Remove(s.Key)) bulkSkip.Add(s.Key); Render(); };
+            into.Children.Add(row);
+        }
+        var chosen = all.Where(s => !bulkSkip.Contains(s.Key)).ToList();
+        var box = new StackPanel { Margin = new Thickness(12, 6, 12, 2) };
+        switch (bulk)
+        {
+            case Bulk.Running:
+                box.Children.Add(Theme.Text(L.T("Kapatılıyor...", "Closing..."), 12, Theme.Secondary));
+                break;
+            case Bulk.Done:
+                box.Children.Add(Theme.Text(bulkOutcome ?? "", 12, Theme.Primary).With(t => t.TextWrapping = TextWrapping.Wrap));
+                box.Children.Add(Button(L.T("Tamam", "OK"), () => { bulk = Bulk.None; Render(); }).With(b => b.HorizontalAlignment = HorizontalAlignment.Right));
+                break;
+            case Bulk.Confirm:
+                var size = L.Bytes(chosen.Sum(s => s.PrivateBytes));
+                box.Children.Add(Theme.Text(L.T($"{chosen.Count} oturum ve açtıkları süreçler kapanacak ({size}). Önce nazik kapatma denenir, kapanmayan zorla kapatılır. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
+                    $"{chosen.Count} sessions and what they started will close ({size}). Gentle first, then forced. Unsaved work may be lost; this cannot be undone."),
+                    11.5, Theme.Warn).With(t => t.TextWrapping = TextWrapping.Wrap));
+                var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, -6, 0) };
+                btns.Children.Add(Button(L.T("Vazgeç", "Cancel"), () => { bulk = Bulk.None; Render(); }));
+                btns.Children.Add(Button(L.T($"{chosen.Count} oturumu kapat", $"Close {chosen.Count} sessions"), () => RunBulk(chosen), Theme.Hot, chosen.Count > 0));
+                box.Children.Add(btns);
+                break;
+            default:
+                box.Children.Add(Button(L.T($"Seçili {chosen.Count} oturumu kapat...", $"Close {chosen.Count} selected..."), () => { bulk = Bulk.Confirm; Render(); }, Theme.Hot, chosen.Count > 0 && !Holding)
+                    .With(b => { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 0, -6, 0); }));
+                break;
+        }
+        into.Children.Add(box);
+    }
+
+    void RunBulk(List<SessionView> chosen)
+    {
+        bulk = Bulk.Running;
+        Render();
+        var protect = UserProtected();
+        Task.Run(() =>
+        {
+            int ok = 0, failed = 0, skipped = 0;
+            foreach (var s in chosen)
+            {
+                var fresh = watcher.ScanBlocking();
+                // still there and still quiet? it may have woken up or exited since the list was drawn
+                var now = fresh.Sessions.FirstOrDefault(x => x.Key == s.Key);
+                var root = now == null ? null : fresh.All.FirstOrDefault(p => p.Id == now.Processes[0].Id);
+                if (now == null || root == null || now.Cpu > 2) { skipped++; continue; }
+                var plan = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle)", s.Key, fresh, DateTime.UtcNow, protect);
+                if (plan.Blocked != null) { skipped++; continue; }
+                var (r, _) = Actions.Execute(plan, false, watcher.ScanBlocking);
+                if (r == ActionResult.NeedsForce)
+                    (r, _) = Actions.Execute(plan with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking);
+                if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++; else failed++;
+            }
+            return (ok, failed, skipped);
+        }).ContinueWith(t => Dispatcher.Invoke(() =>
+        {
+            var (ok, failed, skipped) = t.IsFaulted ? (0, chosen.Count, 0) : t.Result;
+            bulkOutcome = L.T(
+                $"✓ {ok} kapandı" + (failed > 0 ? $" · ⚠ {failed} kapanmadı" : "") + (skipped > 0 ? $" · {skipped} atlandı (uyandı, kapandı ya da korumalı)" : ""),
+                $"✓ {ok} closed" + (failed > 0 ? $" · ⚠ {failed} failed" : "") + (skipped > 0 ? $" · {skipped} skipped (woke up, exited or protected)" : ""));
+            bulk = Bulk.Done;
+            bulkSkip.Clear();
+            watcher.ScanNow();
+            Render();
+        }));
     }
 
     // MARK: details
