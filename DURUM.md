@@ -30,16 +30,20 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   Testler tests/AgentBar.Tests/ProcessesTests.cs: kendi surecini System.Diagnostics.Process ile capraz kontrol,
   baslatilan ping cocugunun ParentPid'i, sentetik PID yeniden kullanimi, 10 taramanin ortalamasi < 50 ms.
   Dogrulama: `dotnet test -c Release`.
-- [ ] M0 toplayici (AB-003..AB-008)
+- [x] AB-003 yol + komut satiri (test 22/22, 3 kosu; kapanmis ama handle'i acik surec GetProcessTimes cikis
+  zamaniyla "yok" sayiliyor): src/AgentBar/ProcDetails.cs (`ProcDetails.Read(ProcId)`: OpenProcess
+  QUERY_LIMITED, GetProcessTimes ile ctime dogrulama, QueryFullProcessImageNameW, NtQueryInformationProcess 60),
+  src/AgentBar/Secrets.cs (`Secrets.Mask`). Testler: ping cocugunun yolu/argumanlari, yanlis ctime -> null,
+  tum sureclerde istisna yok, maskeleme kaliplari. Dogrulama: `dotnet test -c Release`.
+- [ ] M0 toplayici (AB-004..AB-008)
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
 
 ## Siradaki adim
-- AB-003: aday surecler icin tam yol (`QueryFullProcessImageName`) + komut satiri
-  (`NtQueryInformationProcess` ProcessCommandLineInformation=60), PROCESS_QUERY_LIMITED_INFORMATION; erisim
-  reddi tire, komut satiri saklanmaz/loglanmaz (PRD 7.1 FR-D02, 7.10 FR-G02).
+- AB-004: soy kurma (`IsParentOf` ile agac), paylasim (iki oturumda gorulen surec), toplam RAM'de tek sayim
+  (PRD 7.3 FR-P01/P02, AC-10). Testler: `pid-reuse`, `shared-mcp` fixture'lari.
 
 ## Acik sorunlar
 - GitHub Actions calismiyor: hesap odemesi/harcama limiti (job hic baslamiyor). Kullanici Billing'den duzeltecek.
