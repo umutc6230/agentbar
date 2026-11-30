@@ -114,6 +114,11 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
   Atla: calisan surec kullaniyor (yol/komut satiri, bellekte), reparse point, .git, kok disina cikan final yol.
   Silme: yalniz Geri Donusum Kutusu (SHFileOperation FOF_ALLOWUNDO, dialog yok), oncesinde yeniden dogrula,
   audit. UI: Ayrintilar > Gecici dosyalar karti (sec + tek onay). Olcum: playwright* 1218 klasor (390 eski).
+- [x] 2026-11-30: --scan-temp / --clean-temp (kullanici istegiyle 416 bos Playwright klasoru Geri Donusum Kutusu'na
+  tasindi, hatasiz). Antigravity IDE (language_server.exe, IDE korunur). Tum kurulu ajanlar: Copilot CLI, Qwen,
+  Pi, OpenClaude, dsh, Magnitude, Codebuff, Freebuff, Command Code, Claude/Agent Forge, WrongStack, Cline CLI,
+  Amp, Agent Desktop, Droid, Goose, Crush, Aider, CrewAI, Hermes, Tiny Agents; servis: LM Studio, LiteLLM, CCR,
+  TermFlow (GroupByParent). Windsurf/Trae/Qoder/PearAI klasorleri bos (kaldirilmis). Test 138/138.
 - Calisan surec: kurulu AgentBar.exe acik; derlemeden once Stop-Process -Name AgentBar.
 
 ## Acik sorunlar

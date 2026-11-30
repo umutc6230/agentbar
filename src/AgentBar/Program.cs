@@ -26,6 +26,8 @@ public static class Program
           AgentBar.exe --probe     scan once and print agent sessions, processes, memory and ports as JSON
           AgentBar.exe --install-hook / --uninstall-hook   add or remove the Claude Code hook (settings.json is backed up)
           AgentBar.exe --hook      Claude Code hook receiver (installed from the panel; reads the hook JSON on stdin)
+          AgentBar.exe --clean-temp  move those folders to the Recycle Bin (re-checked, audited)
+          AgentBar.exe --scan-temp list old temporary folders the cleanup would offer (moves nothing)
           AgentBar.exe --version
           AgentBar.exe --help
 
@@ -42,6 +44,29 @@ public static class Program
         if (args.Contains("--install-hook") || args.Contains("--uninstall-hook"))
         {
             Out().WriteLine(args.Contains("--install-hook") ? HookInstaller.Install(Environment.ProcessPath ?? "AgentBar.exe") : HookInstaller.Uninstall());
+            return 0;
+        }
+        if (args.Contains("--clean-temp"))
+        {
+            // the user's explicit request: same checks as the card, each folder re-checked, Recycle Bin only, audited
+            var rules = (IEnumerable<Cleanup.Rule>)[.. Cleanup.BuiltinRules(), .. Cleanup.UserRules(Settings.Load().TempFolders ?? [])];
+            var inUse = Cleanup.PathsInUse(Processes.Snapshot());
+            var found = Cleanup.Find(rules, inUse, DateTime.UtcNow);
+            var errors = found.Select(c => Cleanup.Recycle(c, inUse)).OfType<string>().ToList();
+            var w = Out();
+            w.WriteLine($"found {found.Count}, moved to Recycle Bin {found.Count - errors.Count}, freed {L.Bytes(found.Sum(c => c.Bytes))}");
+            foreach (var g in errors.GroupBy(e => e)) w.WriteLine($"  {g.Count()} x {g.Key}");
+            return errors.Count == 0 ? 0 : 1;
+        }
+        if (args.Contains("--scan-temp"))
+        {
+            // read only: lists what the Temporary files card would offer, moves nothing
+            var found = Cleanup.Find([.. Cleanup.BuiltinRules(), .. Cleanup.UserRules(Settings.Load().TempFolders ?? [])],
+                Cleanup.PathsInUse(Processes.Snapshot()), DateTime.UtcNow);
+            var w = Out();
+            foreach (var g in found.GroupBy(c => c.Rule))
+                w.WriteLine($"{g.Key,-14} {g.Count(),5} folders {L.Bytes(g.Sum(c => c.Bytes)),7}{(g.Any(c => c.Truncated) ? "+" : "")}  oldest {g.Min(c => c.NewestUtc).ToLocalTime():yyyy-MM-dd}  in {Path.GetDirectoryName(g.First().Path)}");
+            w.WriteLine($"total          {found.Count,5} folders {L.Bytes(found.Sum(c => c.Bytes)),7}");
             return 0;
         }
         if (args.Contains("--probe"))

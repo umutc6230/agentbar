@@ -85,6 +85,8 @@ public class ResidueTests
         Assert.Null(Guard.Blocked(Claude, new ProcDetail("x", null, false), scan, "c"));
         Assert.False(Guard.AlwaysProtected(Claude with { Image = "Claude.exe" }));
         Assert.False(Guard.AlwaysProtected(Claude with { Image = "codex.exe" }));
+        Assert.True(Guard.AlwaysProtected(Claude with { Image = "Antigravity.exe" }));   // the IDE itself is never a target
+        Assert.False(Guard.AlwaysProtected(Claude with { Image = "language_server.exe" }));
     }
 
     [Fact]

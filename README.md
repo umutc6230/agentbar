@@ -55,9 +55,18 @@ services and WSL. A row opens a side card next to the panel.
 - **Export.** JSON or CSV of the current sessions and the action log to `Documents\AgentBar` (no command lines).
 - Light and dark taskbar themes; Turkish or English by the Windows display language.
 
-Agents recognised out of the box: Claude Code (npm, native installer, the copy the Claude desktop app runs),
-Codex (npm and the desktop app), OpenCode, Gemini CLI, Antigravity `agy`, Grok Build, and Ollama / OpenCode
-server as shared services.
+Agents recognised out of the box:
+
+- **Claude Code** (npm, native installer, the copy the Claude desktop app runs), **Codex** (npm, desktop app),
+  **OpenCode**, **Gemini CLI**, **Antigravity** (the IDE's agent engine, and the `agy` CLI), **Grok Build**
+- **GitHub Copilot CLI**, **Qwen Code**, **Pi**, **OpenClaude**, **DeepSeek dsh**, **Magnitude**, **Codebuff**,
+  **Freebuff**, **Command Code**, **Claude Forge**, **Agent Forge**, **WrongStack**, **Cline CLI**, **Amp**,
+  **Agent Desktop**, **Factory Droid**, **Goose**, **Crush**, **Aider**, **CrewAI**, **Hermes Agent**, **Tiny Agents**
+- Shared services: **Ollama**, **LM Studio**, **LiteLLM proxy**, **Claude Code Router**, **OpenCode server**,
+  **TermFlow Agent IDE**
+
+Agents inside an editor's extension host (Copilot Chat, Cline or Roo in VS Code) cannot be told apart from the
+editor from outside, so they are not listed. Add anything else with Settings > Your own agents.
 
 ## Closing things safely
 

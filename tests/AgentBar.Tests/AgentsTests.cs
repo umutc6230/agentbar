@@ -39,6 +39,20 @@ public class AgentsTests
         { "ollama.exe", @"C:\Users\u\AppData\Local\Programs\Ollama\ollama.exe", @"C:\Users\u\AppData\Local\Programs\Ollama\ollama.exe serve", "ollama" },
         // gemini cli, npm
         { "node.exe", Node, $@"""{Node}"" ""{Npm}\@google\gemini-cli\bundle\gemini.js""", "gemini" },
+        // Antigravity IDE agent engine
+        { "language_server.exe", @"C:\Users\u\AppData\Local\Programs\antigravity\resources\bin\language_server.exe",
+          @"C:\Users\u\AppData\Local\Programs\antigravity\resources\bin\language_server.exe", "antigravity" },
+        // more installed CLIs (paths as on this machine, user name anonymised)
+        { "copilot.exe", $@"{Npm}\@github\copilot\node_modules\@github\copilot-win32-x64\copilot.exe", "copilot.exe", "copilot" },
+        { "node.exe", Node, $@"""{Node}"" ""{Npm}\@qwen-code\qwen-code\cli.js""", "qwen" },
+        { "node.exe", Node, $@"""{Node}"" ""{Npm}\@mariozechner\pi-coding-agent\dist\cli.js""", "pi" },
+        { "node.exe", Node, $@"""{Node}"" ""{Npm}\@gitlawb\openclaude\bin\openclaude.js""", "openclaude" },
+        { "node.exe", Node, $@"""{Node}"" ""{Npm}\codebuff\index.js""", "codebuff" },
+        { "node.exe", Node, $@"""{Node}"" ""{Npm}\@musistudio\claude-code-router\dist\cli.js"" start", "ccr" },
+        { "droid.exe", @"C:\Users\u\bin\droid.exe", "droid", "droid" },
+        { "goose.exe", @"C:\Users\u\.local\bin\goose.exe", "goose session", "goose" },
+        { "hermes-agent.exe", @"C:\Python312\Scripts\hermes-agent.exe", "hermes-agent", "hermes" },
+        { "TermFlow Agent IDE.exe", @"C:\Users\u\AppData\Local\Programs\TermFlow Agent IDE\TermFlow Agent IDE.exe", "x", "termflow" },
         // grok build
         { "grok.exe", @"C:\Users\u\.grok\bin\grok.exe", "grok", "grok" },
     };
@@ -65,6 +79,11 @@ public class AgentsTests
         // the Codex desktop shell and its sandbox service are not the agent binary
         { "chatgpt.exe", @"C:\Program Files\WindowsApps\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", "ChatGPT.exe" },
         { "codex-windows-sandbox-service.exe", @"C:\Windows\codex-windows-sandbox-service.exe", "" },
+        // a node app that merely has "cline" or "pi" somewhere in a word is not an agent
+        { "node.exe", Node, $@"""{Node}"" C:\work\pipeline\incline-tool\index.js" },
+        // the Antigravity IDE window and another editor's language server are not agents
+        { "antigravity.exe", @"C:\Users\u\AppData\Local\Programs\antigravity\Antigravity.exe", "Antigravity.exe" },
+        { "language_server.exe", @"C:\Tools\other-ide\language_server.exe", "language_server.exe" },
         // a grok.exe that is not Grok Build
         { "grok.exe", @"C:\Tools\grok.exe", "grok pattern.txt" },
     };

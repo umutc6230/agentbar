@@ -133,6 +133,7 @@ public class P1Tests : IDisposable
         var s = Settings.Default with { CustomAgents = ["aider.exe=Aider", "broken", "x=NoExe", "goose.exe = Goose "] };
         var custom = s.Signatures().Where(x => x.Id.StartsWith("custom:")).ToList();
         Assert.Equal(["Aider", "Goose"], custom.Select(c => c.Name));
-        Assert.Equal("claude-code", s.Signatures()[2].Id);   // built-ins first, never overridden
+        var ids = s.Signatures().Select(x => x.Id).ToList();
+        Assert.True(ids.IndexOf("claude-code") < ids.IndexOf("custom:aider.exe"));   // built-ins first, never overridden
     }
 }

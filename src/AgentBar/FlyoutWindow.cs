@@ -325,6 +325,10 @@ public sealed class FlyoutWindow : CardWindow
         var names = p.Tree.GroupBy(x => x.Image).Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key);
         sp.Children.Add(Theme.Text(L.T($"Kapanacak {p.Tree.Count} süreç: ", $"{p.Tree.Count} processes close: ") + string.Join(", ", names), 11, Theme.Secondary)
             .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
+        if (watcher.Last?.Sessions.FirstOrDefault(x => x.Key == p.SessionKey)?.Agent == "antigravity")
+            sp.Children.Add(Theme.Text(L.T("Antigravity: IDE açık kalır, yalnız ajan motoru ve açtığı terminal/sunucular kapanır. IDE motoru büyük ihtimalle yeniden başlatır; süren ajan işi kesilir.",
+                "Antigravity: the IDE stays open; only its agent engine and the terminals/servers it started close. The IDE will likely restart the engine; running agent work stops."), 11, Theme.Warn)
+                .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
         if (planKey?.StartsWith("svc:") == true)
             sp.Children.Add(Theme.Text(L.T("Paylaşılan servis: diğer ajanlar bunu kullanıyor olabilir.", "Shared service: other agents may be using it."), 11, Theme.Hot)
                 .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));

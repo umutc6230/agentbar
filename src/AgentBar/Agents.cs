@@ -24,6 +24,10 @@ public static class Agents
     public static readonly IReadOnlyList<Signature> Builtin =
     [
         new("ollama", "Ollama", AgentKind.Service, ["ollama.exe", "ollama app.exe"]),
+        new("lmstudio", "LM Studio", AgentKind.Service, ["LM Studio.exe", "lms.exe"]),
+        new("litellm", "LiteLLM proxy", AgentKind.Service, ["litellm.exe", "litellm-proxy.exe"]),
+        new("ccr", "Claude Code Router", AgentKind.Service, ["node.exe"], CmdHas: [@"\@musistudio\claude-code-router\"]),
+        new("termflow", "TermFlow Agent IDE", AgentKind.Service, ["TermFlow Agent IDE.exe"], GroupByParent: true),   // Electron helpers: one app
         new("opencode-server", "OpenCode server", AgentKind.Service, ["opencode.exe"], CmdHas: [" serve"]),
 
         // npm (bin\claude.exe), native installer (~\.local\bin) and the copy the Claude desktop app runs.
@@ -40,8 +44,37 @@ public static class Agents
 
         new("opencode", "OpenCode", AgentKind.Agent, ["opencode.exe"]),
         new("gemini", "Gemini CLI", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@google\gemini-cli\"]),
-        new("agy", "Antigravity", AgentKind.Agent, ["agy.exe"]),
+        // Antigravity IDE: its agents run in the bundled language server; the IDE window itself is not an agent
+        new("antigravity", "Antigravity", AgentKind.Agent, ["language_server.exe"], PathHas: [@"\programs\antigravity\resources\bin\"]),
+        new("agy", "Antigravity CLI", AgentKind.Agent, ["agy.exe"]),
         new("grok", "Grok Build", AgentKind.Agent, ["grok.exe"], PathHas: [@"\.grok\bin\"]),
+
+        // more CLIs found installed on Windows 11 (npm global, ~\bin, ~\.local\bin, Python Scripts), 2026-11-30
+        new("copilot", "GitHub Copilot CLI", AgentKind.Agent, ["copilot.exe"], PathHas: [@"\@github\copilot"]),
+        new("copilot", "GitHub Copilot CLI", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@github\copilot\"]),
+        new("qwen", "Qwen Code", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@qwen-code\qwen-code\"]),
+        new("pi", "Pi", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@mariozechner\pi-coding-agent\"]),
+        new("openclaude", "OpenClaude", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@gitlawb\openclaude\"]),
+        new("dsh", "DeepSeek dsh", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@deepseek-ai\dsh\"]),
+        new("magnitude", "Magnitude", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@magnitudedev\cli\"]),
+        new("codebuff", "Codebuff", AgentKind.Agent, ["node.exe"], CmdHas: [@"\node_modules\codebuff\"]),
+        new("freebuff", "Freebuff", AgentKind.Agent, ["node.exe"], CmdHas: [@"\node_modules\freebuff\"]),
+        new("command-code", "Command Code", AgentKind.Agent, ["node.exe"], CmdHas: [@"\node_modules\command-code\"]),
+        new("claude-forge", "Claude Forge", AgentKind.Agent, ["node.exe"], CmdHas: [@"\node_modules\claude-forge\"]),
+        new("claude-forge", "Claude Forge", AgentKind.Agent, ["claude-forge-py.exe"]),
+        new("agent-forge", "Agent Forge", AgentKind.Agent, ["node.exe"], CmdHas: [@"\node_modules\agent-forge\"]),
+        new("agent-forge", "Agent Forge", AgentKind.Agent, ["agent-forge-py.exe"]),
+        new("wrongstack", "WrongStack", AgentKind.Agent, ["node.exe"], CmdHas: [@"\node_modules\wrongstack\"]),
+        new("cline", "Cline CLI", AgentKind.Agent, ["node.exe"], CmdHas: [@"\node_modules\cline\"]),
+        new("amp", "Amp", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@sourcegraph\amp\"]),
+        new("agent-desktop", "Agent Desktop", AgentKind.Agent, ["agent-desktop-win32-x64.exe", "agent-desktop-win32-arm64.exe"]),
+        new("droid", "Factory Droid", AgentKind.Agent, ["droid.exe"]),
+        new("goose", "Goose", AgentKind.Agent, ["goose.exe"]),
+        new("crush", "Crush", AgentKind.Agent, ["crush.exe"]),
+        new("aider", "Aider", AgentKind.Agent, ["aider.exe"]),
+        new("crewai", "CrewAI", AgentKind.Agent, ["crewai.exe"]),
+        new("hermes", "Hermes Agent", AgentKind.Agent, ["hermes-agent.exe"]),
+        new("tiny-agents", "Tiny Agents", AgentKind.Agent, ["tiny-agents.exe"]),
     ];
 
     static readonly HashSet<string> Images =

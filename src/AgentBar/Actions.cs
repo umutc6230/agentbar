@@ -18,7 +18,7 @@ public static class Guard
     /// (Ollama from the services card) may be closed.
     static readonly HashSet<string> SharedTools = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ollama.exe", "ollama app.exe", "Code.exe", "Cursor.exe", "Docker Desktop.exe", "com.docker.backend.exe",
+        "ollama.exe", "ollama app.exe", "Code.exe", "Antigravity.exe", "Cursor.exe", "Docker Desktop.exe", "com.docker.backend.exe",
         // not "Claude.exe" / "ChatGPT.exe": the same names are Claude Code's and Codex's own binaries. The desktop
         // apps are never inside an agent's tree (they are its parents), so they are never a target anyway.
         "ssh-agent.exe",
