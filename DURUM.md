@@ -46,15 +46,21 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   sureclerini tek oturum sayar). Imzalar bu makineden (2026-11-30): Claude Code npm + masaustu gomulu,
   Codex npm + masaustu app-server, OpenCode serve (servis), Ollama (servis), Gemini npm, agy, grok.
   Testler tests/AgentBar.Tests/AgentsTests.cs (kullanici adi anonim fixture'lar). Dogrulama: dotnet test.
-- [ ] M0 toplayici (AB-006..AB-008)
+- [x] AB-006 kaynak (test 60/60, 3 kosu; oturum tepe bellek ornekleri henuz toplanmiyor, state.json ile
+  AB-008/M1'de): src/AgentBar/Resources.cs (`SystemMemory.Read` GlobalMemoryStatusEx: fiziksel + commit;
+  `CpuSampler.Sample` iki snapshot arasi CPU zamani / gecen sure x cekirdek, ilk ornek null, sistem CPU = 100 -
+  Idle; `Capacity.Estimate` PRD 7.4 formulu, < 5 ornek null, commit siniri). Testler
+  tests/AgentBar.Tests/ResourcesTests.cs. Dogrulama: dotnet test.
+- [ ] M0 toplayici (AB-007..AB-008)
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
 
 ## Siradaki adim
-- AB-006: CPU/RAM ornekleme (iki ornek arasi CPU zamani / gecen sure x cekirdek, ilk ornek tire), sistem
-  bellegi (GlobalMemoryStatusEx, GetPerformanceInfo commit), kapasite formulu (PRD 7.4, AC-11).
+- AB-007: TCP/UDP toplayici (GetExtendedTcpTable TCP_TABLE_OWNER_PID_ALL + GetExtendedUdpTable
+  UDP_TABLE_OWNER_PID, IPv4 + IPv6; dinleyen/bagli/UDP ayri; adres sinifi loopback/joker/LAN). Test: kendi
+  actigimiz gecici dinleyicinin PID'i dogru (PRD 7.7, AC-03 port kismi).
 
 ## Acik sorunlar
 - Codex masaustu uygulamasi iki kok gorunuyor (codex.exe app-server + exec-server, ikisi de ChatGPT.exe
