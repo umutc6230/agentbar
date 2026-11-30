@@ -35,15 +35,21 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   QUERY_LIMITED, GetProcessTimes ile ctime dogrulama, QueryFullProcessImageNameW, NtQueryInformationProcess 60),
   src/AgentBar/Secrets.cs (`Secrets.Mask`). Testler: ping cocugunun yolu/argumanlari, yanlis ctime -> null,
   tum sureclerde istisna yok, maskeleme kaliplari. Dogrulama: `dotnet test -c Release`.
-- [ ] M0 toplayici (AB-004..AB-008)
+- [x] AB-004 agac + sahiplik (test 28/28, 3 kosu): src/AgentBar/ProcTree.cs (`ProcTree`: Children, Parent, Descendants, IsOrphan;
+  IsParentOf ile), src/AgentBar/Ownership.cs (`Ownership.Assign`: her surec en yakin kok oturuma, ek iliskiler
+  ayri; iki oturumdaki surec Shared; toplam RAM tekil). Testler tests/AgentBar.Tests/OwnershipTests.cs:
+  agac, pid-reuse yetim, ic ice kok (claude > codex), shared-mcp, tek sayim, gercek ping cocugu.
+  Dogrulama: `dotnet test -c Release`.
+- [ ] M0 toplayici (AB-005..AB-008)
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
 
 ## Siradaki adim
-- AB-004: soy kurma (`IsParentOf` ile agac), paylasim (iki oturumda gorulen surec), toplam RAM'de tek sayim
-  (PRD 7.3 FR-P01/P02, AC-10). Testler: `pid-reuse`, `shared-mcp` fixture'lari.
+- AB-005: adaptorler (Claude Code, Codex, OpenCode, Ollama; `IAgentAdapter.Match(ProcInfo, ProcDetail)`).
+  Once bu makinedeki gercek kurulumlardan imza topla (yol + maskelenmis komut satiri), fixture'a yaz; sonra
+  negatif test: siradan node/python ajan sayilmaz (PRD 8, AC-02). Ollama paylasilan servis.
 
 ## Acik sorunlar
 - GitHub Actions calismiyor: hesap odemesi/harcama limiti (job hic baslamiyor). Kullanici Billing'den duzeltecek.
