@@ -46,6 +46,8 @@ public static class PanelRows
         if (sameProject > 1) tags.Add((L.T($"Aynı projede {sameProject} oturum", $"{sameProject} sessions in one project"), Severity.Warn));
         if (s.Ports.Any(p => p.Class != AddressClass.Loopback)) tags.Add((L.T("Ağa açık port", "Port open to the network"), Severity.Warn));
         if (s.Processes.Any(p => p.Shared)) tags.Add((L.T("Paylaşılan süreç", "Shared process"), Severity.Warn));
+        if (s.Processes.Any(p => p.Elevated)) tags.Add((L.T("Yönetici yetkili süreç", "Process running as administrator"), Severity.Warn));
+        if (s.Processes.Any(p => p.Encoded)) tags.Add((L.T("Kodlanmış PowerShell komutu", "Encoded PowerShell command"), Severity.Warn));
         if (s.PrivateBytes >= 3L << 29) tags.Add((L.T("Yüksek RAM", "High memory"), Severity.Warn));
         if (s.ImageOnly) tags.Add((L.T("Zayıf kanıt", "Weak evidence"), Severity.Warn));
         foreach (var p in s.Ports.Where(p => p.Proto == "tcp" && p.Class == AddressClass.Loopback).Take(3))

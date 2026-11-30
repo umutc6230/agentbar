@@ -17,13 +17,13 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
 - [x] LimitBar kodu: kopyala-uyarla, dosya basina kaynak notu - 2026-11-30
 - [x] Ayri uygulama (LimitBar'a eklenmez); serit LimitBar'in soluna - 2026-11-30
 - [x] Ad AgentBar, lisans Apache-2.0 (LimitBar kodu MIT, THIRD_PARTY_NOTICES.md), repo private baslar - 2026-11-30
-- [ ] Kalan acik madde: Codex/OpenCode/Gemini hook yuzeylerinin resmi belgeden dogrulanmasi (M5 oncesi)
+- [ ] Kapsam disi birakildi: Codex/OpenCode/Gemini olay yuzeyleri (resmi belge dogrulanmadi; Codex notify yalniz tur bitti)
 - [x] git init + GitHub private repo umutc6230/agentbar (commit e-postasi noreply, repo-yerel ayar)
-- [ ] THIRD_PARTY_NOTICES.md: LimitBar kodu ilk kopyalandiginda (AB-009) eklenecek
+- [x] THIRD_PARTY_NOTICES.md (AB-001 ile eklendi)
 - [x] AB-001 iskelet: AgentBar.sln, src/AgentBar (WinExe WPF, Program: --version/--help), tests/AgentBar.Tests
   (xUnit, 2 test), app.manifest + Program.Out LimitBar'dan, THIRD_PARTY_NOTICES.md, ci.yml (build+test).
   Yerelde build 0 uyari, test 2/2. Tek ornek mutex ve release job'u serit/paketleme ile (M1, AB-015) gelecek.
-- [ ] Uygulama ikonu yok (app-icon-design skill'i ile, M1'de)
+- [x] Uygulama ikonu (AB-009, assets/AgentBar.ico)
 - [x] AB-002 surec toplayici (test 7/7, 3 kosuda kararli; 10 tarama ortalamasi < 50 ms assert'i geciyor): src/AgentBar/Processes.cs (`ProcId`, `ProcInfo`, `Processes.Snapshot()` tek
   NtQuerySystemInformation(5) cagrisi, x64 ofsetleri), `ProcInfo.IsParentOf` (ctime kurali).
   Testler tests/AgentBar.Tests/ProcessesTests.cs: kendi surecini System.Diagnostics.Process ile capraz kontrol,
@@ -119,6 +119,8 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
   Pi, OpenClaude, dsh, Magnitude, Codebuff, Freebuff, Command Code, Claude/Agent Forge, WrongStack, Cline CLI,
   Amp, Agent Desktop, Droid, Goose, Crush, Aider, CrewAI, Hermes, Tiny Agents; servis: LM Studio, LiteLLM, CCR,
   TermFlow (GroupByParent). Windsurf/Trae/Qoder/PearAI klasorleri bos (kaldirilmis). Test 138/138.
+- [x] FR-G01 guvenlik gozlemleri (test 146/146, kuruldu): oturum agacinda yukseltilmis (elevated) surec ve kodlanmis PowerShell
+  (-enc/-EncodedCommand) -> ProcessView.Elevated/Encoded (bellekte, saklanmaz) -> Warn etiketleri. Test + kurulum.
 - Calisan surec: kurulu AgentBar.exe acik; derlemeden once Stop-Process -Name AgentBar.
 
 ## Acik sorunlar

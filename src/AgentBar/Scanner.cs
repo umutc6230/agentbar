@@ -39,7 +39,10 @@ public static class Sessions
     }
 }
 
-public sealed record ProcessView(int Pid, int ParentPid, long CreateTime, string Image, double? Cpu, long PrivateBytes, long WorkingSet, bool Shared)
+/// <param name="Elevated">Runs with administrator rights (an elevated token).</param>
+/// <param name="Encoded">A PowerShell started with an encoded (-EncodedCommand) script: worth a look.</param>
+public sealed record ProcessView(int Pid, int ParentPid, long CreateTime, string Image, double? Cpu, long PrivateBytes, long WorkingSet, bool Shared,
+    bool Elevated = false, bool Encoded = false)
 {
     public ProcId Id => new(Pid, CreateTime);
 }
@@ -117,9 +120,14 @@ public static class Scanner
                 g.Key, g.Match.Signature.Id, g.Match.Signature.Name, g.Match.Signature.Kind, g.Match.ImageOnly,
                 g.Root.Pid, DateTime.FromFileTimeUtc(g.Root.CreateTime), Home(paths.GetValueOrDefault(g.Root.Id), home),
                 cpuSum, procs.Sum(p => p.PrivateBytes), procs.Sum(p => p.WorkingSet),
-                [.. procs.Select(p => new ProcessView(p.Pid, p.ParentPid, p.CreateTime, p.Image,
-                    load.ByProcess.TryGetValue(p.Id, out var c) ? Math.Round(c, 1) : null,
-                    p.PrivateBytes, p.WorkingSet, assignment.Shared.Contains(p.Id)))],
+                [.. procs.Select(p =>
+                {
+                    // agents only: a quick look at rights and encoded PowerShell (FR-G01); command lines stay in memory
+                    var (elevated, encoded) = g.Match.Signature.Kind == AgentKind.Agent ? Security.Inspect(p) : (false, false);
+                    return new ProcessView(p.Pid, p.ParentPid, p.CreateTime, p.Image,
+                        load.ByProcess.TryGetValue(p.Id, out var c) ? Math.Round(c, 1) : null,
+                        p.PrivateBytes, p.WorkingSet, assignment.Shared.Contains(p.Id), elevated, encoded);
+                })],
                 [.. procs.SelectMany(p => endpoints[p.Pid])
                     .Select(e => new PortView(e.Proto.ToString().ToLowerInvariant(), e.Local.ToString(), e.LocalPort, e.Class, e.Pid))
                     .DistinctBy(v => (v.Proto, v.Address, v.Port))

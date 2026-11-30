@@ -127,6 +127,31 @@ public class P1Tests : IDisposable
         Assert.Contains(PanelRows.Tags(S(), null, gpu: (62, 4L << 30)), t => t.Text.StartsWith("GPU") && t.Sev == Severity.Warn);
     }
 
+    [Theory]
+    [InlineData("powershell -EncodedCommand SQBFAFgAIAAoAE4AZQB3AA==", true)]
+    [InlineData("pwsh.exe -enc SQBFAFgAIAAoAE4AZQB3AA==", true)]
+    [InlineData("powershell -e SQBFAFgAIAAoAE4AZQB3AA==", true)]
+    [InlineData("powershell /ec SQBFAFgAIAAoAE4AZQB3AA==", true)]
+    [InlineData("powershell -ExecutionPolicy Bypass -File build.ps1", false)]
+    [InlineData("powershell -NoProfile -Command \"Get-Process -Name explorer\"", false)]
+    public void EncodedPowerShellIsRecognised(string cmd, bool expected) => Assert.Equal(expected, Security.EncodedCommand(cmd));
+
+    [Fact]
+    public void OurOwnProcessElevationIsReadable()
+    {
+        using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var admin = new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        Assert.Equal(admin, Security.IsElevated(Environment.ProcessId));
+    }
+
+    [Fact]
+    public void ElevatedOrEncodedProcessesGetWarnTags()
+    {
+        var s = S() with { Processes = [new ProcessView(1, 0, 1, "pwsh.exe", 0, 1, 1, false, Elevated: true, Encoded: true)] };
+        var tags = PanelRows.Tags(s, null);
+        Assert.Equal(2, tags.Count(t => t.Sev == Severity.Warn));
+    }
+
     [Fact]
     public void CustomAgentRulesBecomeSignatures()
     {

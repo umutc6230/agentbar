@@ -229,6 +229,8 @@ public sealed class FlyoutWindow : CardWindow
             var prefix = depth == 0 ? "" : new string(' ', (depth - 1) * 3) + "└ ";
             var t = Theme.Text(prefix + p.Image, 11, Theme.Secondary).With(x => { x.TextTrimming = TextTrimming.CharacterEllipsis; x.ToolTip = $"PID {p.Pid}"; });
             if (p.Shared) t.Inlines.Add(new System.Windows.Documents.Run(L.T("  paylaşılan", "  shared")) { Foreground = Theme.Warn });
+            if (p.Elevated) t.Inlines.Add(new System.Windows.Documents.Run(L.T("  yönetici", "  admin")) { Foreground = Theme.Warn });
+            if (p.Encoded) t.Inlines.Add(new System.Windows.Documents.Run(L.T("  kodlanmış komut", "  encoded command")) { Foreground = Theme.Warn });
             g.Children.Add(t);
             var c = Theme.Text(PanelRows.Cpu(p.Cpu), 11, Theme.Tertiary).With(x => x.HorizontalAlignment = HorizontalAlignment.Right);
             Grid.SetColumn(c, 1);
