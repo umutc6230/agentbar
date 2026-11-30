@@ -67,7 +67,23 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   StripModel.cs (servisler seritte yok), StripWindow.cs (LimitBar seridi varsa onun soluna), Watcher.cs
   (5 sn, ScanNow), Program: argumansiz tek ornek + serit. DOGRULANMADI: acik tema, dikey gorev cubugu,
   LimitBar yan yana (LimitBar kapaliydi), "ajan yok" durumu.
-- [ ] M1 panel (AB-010)
+- [x] AB-010 panel (ekran goruntusuyle dogrulandi, koyu tema): src/AgentBar/PanelWindow.cs (LimitBar'dan: kart, Place, Hairline, FooterButton, Switch;
+  bolumler: baslik + Tara, sistem Track'leri + kapasite, oturumlar (tikla -> satir ici agac, en cok 8 dugum),
+  servisler, dinleyen portlar, alt satir: girişte baslat + cik), src/AgentBar/PanelRows.cs (agac sirasi ve
+  derinlik, testli), StripWindow: hover 150 ms / ayrilinca 250 ms / tikla-sabitle / disari tikla (LimitBar
+  Track). Panel acikken Watcher.Interval 2 sn. Dogrulama: test + MSIX disi + panel ekran goruntusu.
+- [ ] AB-011 kalinti: Residues.cs (ResidueTracker: oturum kokunun cikisini gorur, 60 sn sonra o oturumda
+  goruldugu halde yasayan surecleri aday yapar; puan: canli kok altinda gorulmus +50, yetim +15, port +10,
+  ImageOnly -20, paylasim -50), seritte turuncu sayi, Toast.cs bildirim karti (dedup, 10 dk bekleme).
+- [ ] AB-012/013 mudahale: Guard.cs (hard guard), Actions.cs (Plan 60 sn TTL, Execute: kimlik + guard yeniden
+  dogrulama, once audit yaz yoksa engelle, WM_CLOSE / --ctrl-c yardimcisi (konsol paylasiliyorsa iptal) /
+  ikinci onayla TerminateProcess alttan uste), Audit.cs (audit.jsonl, 30 gun).
+- [ ] Panel ici onay gorunumu (Esc = Vazgec, varsayilan odak Vazgec, geri sayim).
+- [ ] AB-014 DetailsWindow (Oturumlar, Kalintilar, Portlar, Etkinlik + disa aktar/sil, Ayarlar, Hakkinda),
+  Settings.cs (settings.json), state.json (oturum tepe bellegi -> kapasite).
+- [ ] AB-015 publish (fd + standalone), %LOCALAPPDATA%\Programs\AgentBar'a MSIX disindan kurulum ve deneme,
+  README kurulum/guvenlik/kaldirma, ci.yml release job, push.
+- Kullanici 2026-11-30: "uygulamanin tamamini yap, her adimda sorma". Her adim commit, sonda push.
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).

@@ -27,6 +27,7 @@ public static class Theme
     public static Brush Hot => Solid(Light ? Color.FromRgb(0xFF, 0x3B, 0x30) : Color.FromRgb(0xFF, 0x45, 0x3A));
     public static Brush Warn => Solid(Light ? Color.FromRgb(0xC9, 0x6A, 0x00) : Color.FromRgb(0xFF, 0x9F, 0x0A));
     public static Brush Accent => Solid(Light ? Color.FromRgb(0x00, 0x7A, 0xFF) : Color.FromRgb(0x0A, 0x84, 0xFF));
+    public static Brush Claude => Solid(Color.FromRgb(0xD9, 0x77, 0x57));
 
     // shortcut: a flat translucent fill, not a live acrylic blur (DWM backdrops do not work on WPF layered windows).
     public static Brush PanelBackground => Solid(Light ? Color.FromArgb(0xF0, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xF0, 0x24, 0x24, 0x27));
@@ -60,6 +61,8 @@ public static class Theme
 public static class L
 {
     static readonly bool Tr = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "tr";
+
+    public static readonly CultureInfo Culture = Tr ? new CultureInfo("tr-TR") : CultureInfo.InvariantCulture;
 
     public static string T(string tr, string en) => Tr ? tr : en;
 

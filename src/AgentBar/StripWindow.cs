@@ -11,17 +11,28 @@ using Microsoft.Win32;
 namespace AgentBar;
 
 /// The strip on the taskbar, just left of the notification area (or of LimitBar's strip): one mark per running
-/// agent, its session count, and the agents' memory. Never activated. The hover panel comes in AB-010.
+/// agent, its session count, and the agents' memory. Hover opens the panel after 150 ms, leaving the strip or
+/// the panel closes it after 250 ms; a click pins it open (click again, or click elsewhere, to close).
+/// Neither window is ever activated.
 public sealed class StripWindow : System.Windows.Window
 {
     readonly Watcher watcher;
     readonly Border item;
-    readonly DispatcherTimer keepOnTop;
+    readonly DispatcherTimer keepOnTop, hover;
     Native.RECT lastTaskbar, lastNeighbour;
+    public readonly PanelWindow Panel;
+    bool pinned;
+    DateTime? enteredAt, leftAt;
+    bool clickClosed;   // closed by a click: no hover re-open until the cursor leaves the strip
+
+    /// The panel stays open while this is true (a confirmation is on screen).
+    public Func<bool>? HoldPanel { get; set; }
 
     public StripWindow(Watcher watcher)
     {
         this.watcher = watcher;
+        Panel = new PanelWindow(watcher) { Relayout = PlacePanel };
+        hover = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Input, (_, _) => Track(), Dispatcher);
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
@@ -39,10 +50,93 @@ public sealed class StripWindow : System.Windows.Window
         Content = item;
         keepOnTop = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Position(), Dispatcher);
         item.ContextMenu = Menu();
+        item.MouseEnter += (_, _) => hover.Start();
+        item.MouseLeftButtonUp += (_, _) => Clicked();
 
         SourceInitialized += (_, _) => { Native.MakeToolWindow(this); Render(); keepOnTop.Start(); };
         watcher.Changed += Render;
-        SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { Theme.Reload(); Render(); });
+        SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { Theme.Reload(); Render(); Panel.Render(); });
+    }
+
+    /// The strip's own rectangle, in device-independent units.
+    Rect StripRect()
+    {
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var r = Native.Rect(new WindowInteropHelper(this).Handle);
+        return new Rect(r.Left / scale, r.Top / scale, r.Width / scale, r.Height / scale);
+    }
+
+    void PlacePanel()
+    {
+        Panel.Render();
+        Panel.Place(StripRect(), SystemParameters.WorkArea);
+    }
+
+    public void ShowPanel(bool pin = false)
+    {
+        if (!Panel.IsVisible)
+        {
+            watcher.Interval = TimeSpan.FromSeconds(2);   // PRD FR-R04: faster while someone is looking
+            watcher.ScanNow();
+            PlacePanel();
+            Panel.Show();
+            item.Background = Theme.Fg(0.1);
+        }
+        if (pin)
+        {
+            pinned = true;
+            Native.ClearClicks();
+            hover.Start();
+        }
+    }
+
+    public void HidePanel(bool evenIfPinned)
+    {
+        if (pinned && !evenIfPinned) return;
+        if (HoldPanel?.Invoke() == true && !evenIfPinned) return;
+        pinned = false;
+        leftAt = null;
+        Panel.Hide();
+        watcher.Interval = TimeSpan.FromSeconds(5);
+        item.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+    }
+
+    void Clicked()
+    {
+        if (pinned)
+        {
+            HidePanel(evenIfPinned: true);
+            clickClosed = true;
+            return;
+        }
+        ShowPanel(pin: true);
+    }
+
+    /// Hover and outside clicks, by polling the cursor while the strip is hovered or the panel is open: WPF's
+    /// MouseLeave is unreliable on never-activated layered windows. Stops itself once idle.
+    void Track()
+    {
+        var p = Native.Cursor();
+        var overItem = Native.Rect(new WindowInteropHelper(this).Handle).Contains(p);
+        var overPanel = Panel.IsVisible && Native.Rect(new WindowInteropHelper(Panel).Handle).Contains(p);
+        var now = DateTime.Now;
+        enteredAt = overItem ? enteredAt ?? now : null;
+        if (!overItem) clickClosed = false;
+        if (!Panel.IsVisible)
+        {
+            if (!overItem) hover.Stop();
+            else if (!clickClosed && now >= enteredAt!.Value.AddMilliseconds(150)) ShowPanel();
+            return;
+        }
+        if (pinned || HoldPanel?.Invoke() == true)
+        {
+            // a confirmation on screen survives the cursor leaving, but not a click elsewhere
+            if (Native.MousePressed() && !overItem && !overPanel && !Native.OwnMenuOpen())
+                HidePanel(evenIfPinned: true);
+            return;
+        }
+        leftAt = overItem || overPanel ? null : leftAt ?? now;
+        if (leftAt is { } l && now >= l.AddMilliseconds(250)) HidePanel(evenIfPinned: false);
     }
 
     void Render()
@@ -92,6 +186,7 @@ public sealed class StripWindow : System.Windows.Window
         }
         item.Child = row;
         Position(force: true);
+        if (Panel.IsVisible) Panel.Place(StripRect(), SystemParameters.WorkArea);
     }
 
     /// Sits on the taskbar just left of the notification area, or of LimitBar's strip when it runs; re-asserted
@@ -103,7 +198,7 @@ public sealed class StripWindow : System.Windows.Window
         if (hwnd == IntPtr.Zero) return;
         if (Native.FullScreenAppInFront())
         {
-            if (IsVisible) Hide();
+            if (IsVisible) { HidePanel(evenIfPinned: true); Hide(); }
             return;
         }
         if (!IsVisible) Show();
@@ -147,6 +242,8 @@ public sealed class StripWindow : System.Windows.Window
         Item(L.T("AgentBar'dan çık", "Quit AgentBar"), () => Application.Current.Shutdown());
         item.ContextMenuOpening += (_, _) =>
         {
+            HidePanel(evenIfPinned: true);
+            clickClosed = true;   // the panel must not reopen over the menu
             m.PlacementTarget = item;
             var r = Native.Rect(new WindowInteropHelper(this).Handle);
             var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
@@ -166,9 +263,29 @@ static class Native
         public int Left, Top, Right, Bottom;
         public readonly int Width => Right - Left;
         public readonly int Height => Bottom - Top;
+        public readonly bool Contains(POINT p) => p.X >= Left && p.X < Right && p.Y >= Top && p.Y < Bottom;
     }
 
-    delegate bool EnumWindowsProc(IntPtr h, IntPtr lParam);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X, Y; }
+
+    [DllImport("user32")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+
+    public static bool MousePressed() => ((GetAsyncKeyState(0x01) | GetAsyncKeyState(0x02)) & 0x8001) != 0;
+
+    /// Drops the "pressed since last call" bit left over from the click that pinned the panel.
+    public static void ClearClicks() { GetAsyncKeyState(0x01); GetAsyncKeyState(0x02); }
+
+    public static POINT Cursor() { GetCursorPos(out var p); return p; }
+
+    /// A context menu or tooltip of ours is in front (clicking it must not close the panel).
+    public static bool OwnMenuOpen()
+    {
+        GetWindowThreadProcessId(GetForegroundWindow(), out var pid);
+        return pid == Environment.ProcessId;
+    }
 
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string? cls, string? title);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? cls, string? title);
