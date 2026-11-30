@@ -51,16 +51,21 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   `CpuSampler.Sample` iki snapshot arasi CPU zamani / gecen sure x cekirdek, ilk ornek null, sistem CPU = 100 -
   Idle; `Capacity.Estimate` PRD 7.4 formulu, < 5 ornek null, commit siniri). Testler
   tests/AgentBar.Tests/ResourcesTests.cs. Dogrulama: dotnet test.
-- [ ] M0 toplayici (AB-007..AB-008)
+- [x] AB-007 portlar (test 75/75, 3 kosu; MIB_UDP6ROW_OWNER_PID 28 bayt, 24 degil): src/AgentBar/Ports.cs (`Ports.Snapshot()` GetExtendedTcpTable/UdpTable IPv4+IPv6,
+  `Endpoint` + `AddressClass` loopback/any/lan). Testler tests/AgentBar.Tests/PortsTests.cs: yalniz loopback
+  dinleyici (0.0.0.0 firewall sorusu acar, kullanilmaz), IPv6, bagli baglanti, UDP, port bayt sirasi, sure.
+  Dogrulama: dotnet test.
+- [ ] M0 toplayici (AB-008)
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
 
 ## Siradaki adim
-- AB-007: TCP/UDP toplayici (GetExtendedTcpTable TCP_TABLE_OWNER_PID_ALL + GetExtendedUdpTable
-  UDP_TABLE_OWNER_PID, IPv4 + IPv6; dinleyen/bagli/UDP ayri; adres sinifi loopback/joker/LAN). Test: kendi
-  actigimiz gecici dinleyicinin PID'i dogru (PRD 7.7, AC-03 port kismi).
+- AB-008: `AgentBar.exe --probe` JSON: snapshot + aday ProcDetail + Agents.Match/Roots + Ownership.Assign +
+  CPU (iki ornek, ~1 sn ara) + SystemMemory + oturuma bagli dinleyen portlar. Komut satiri JSON'a girmez;
+  yol maskelenmez ama ev dizini `~` olur. Codex masaustu iki kok sorunu burada (ayni ebeveyn uygulama -> tek
+  oturum). Cikti semasi README/PRD'de belgelenir.
 
 ## Acik sorunlar
 - Codex masaustu uygulamasi iki kok gorunuyor (codex.exe app-server + exec-server, ikisi de ChatGPT.exe
