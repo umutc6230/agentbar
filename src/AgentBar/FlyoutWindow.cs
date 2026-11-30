@@ -130,7 +130,7 @@ public sealed class FlyoutWindow : CardWindow
         Height = h;
     }
 
-    internal void RefreshLanguage()
+    internal void RefreshAppearance()
     {
         if (!IsVisible || Holding) return;
         aiAnswers.Clear();
@@ -187,6 +187,7 @@ public sealed class FlyoutWindow : CardWindow
         {
             Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false,
             MaxHeight = Math.Max(60, panel.CurrentWorkArea.Height - 140),
+            Height = page == Page.Details ? Math.Clamp(panel.CurrentWorkArea.Height - 140, 60, 460) : double.NaN,
         };
         col.Children.Add(pageScroll);
         return col;
@@ -998,6 +999,37 @@ public sealed class FlyoutWindow : CardWindow
         into.Children.Add(bar);
     }
 
+    FrameworkElement PreferenceRow(string title, string? preference, (string? Value, string Label)[] options,
+        Func<Settings, string?, Settings> change)
+    {
+        var section = new StackPanel { Margin = new Thickness(12, 2, 12, 6) };
+        section.Children.Add(Theme.Text(title, 11.5, Theme.Primary));
+        var choices = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
+        var preferred = options.Any(option => option.Value == preference) ? preference : null;
+        foreach (var (value, label) in options)
+        {
+            var option = new RadioButton
+            {
+                Content = label, IsChecked = value == preferred, Foreground = Theme.Primary, GroupName = title,
+                Margin = new Thickness(0, 2, 10, 2), FontSize = 11.5,
+            };
+            option.PreviewMouseDown += (_, _) => Native.Activate(this);
+            option.Checked += (_, _) =>
+            {
+                var previous = watcher.Settings;
+                watcher.Settings = change(previous, value);
+                outcome = null;
+                if (SaveSettings())
+                    Dispatcher.BeginInvoke(watcher.ApplyAppearance);
+                else
+                    watcher.Settings = previous;
+            };
+            choices.Children.Add(option);
+        }
+        section.Children.Add(choices);
+        return section;
+    }
+
     void DetailsPage(StackPanel into)
     {
         if (detailsTab == DetailsTab.Activity)
@@ -1038,34 +1070,13 @@ public sealed class FlyoutWindow : CardWindow
         if (detailsTab == DetailsTab.Settings)
         {
         into.Children.Add(Caps(L.T("Ayarlar", "Settings")).With(t => t.Margin = new Thickness(12, 2, 12, 4)));
-        var language = new StackPanel { Margin = new Thickness(12, 2, 12, 6) };
-        var languageLabel = L.T("Arayüz dili", "Display language");
-        language.Children.Add(Theme.Text(languageLabel, 11.5, Theme.Primary));
-        var languageOptions = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
-        var preferred = watcher.Settings.Language is "tr" or "en" ? watcher.Settings.Language : null;
-        foreach (var (value, label) in new (string?, string)[]
-                 { (null, L.T("Otomatik (Windows)", "Automatic (Windows)")), ("tr", "Türkçe"), ("en", "English") })
-        {
-            var option = new RadioButton
-            {
-                Content = label, IsChecked = value == preferred, Foreground = Theme.Primary,
-                GroupName = "DisplayLanguage", Margin = new Thickness(0, 2, 10, 2), FontSize = 11.5,
-            };
-            option.PreviewMouseDown += (_, _) => Native.Activate(this);
-            option.Checked += (_, _) =>
-            {
-                var previous = watcher.Settings;
-                watcher.Settings = previous with { Language = value };
-                outcome = null;
-                if (SaveSettings())
-                    Dispatcher.BeginInvoke(watcher.ApplyLanguage);
-                else
-                    watcher.Settings = previous;
-            };
-            languageOptions.Children.Add(option);
-        }
-        language.Children.Add(languageOptions);
-        into.Children.Add(language);
+        var automatic = L.T("Otomatik (Windows)", "Automatic (Windows)");
+        into.Children.Add(PreferenceRow(L.T("Arayüz dili", "Display language"), watcher.Settings.Language,
+            [(null, automatic), ("tr", "Türkçe"), ("en", "English")],
+            (settings, value) => settings with { Language = value }));
+        into.Children.Add(PreferenceRow(L.T("Tema", "Theme"), watcher.Settings.Appearance,
+            [(null, automatic), ("light", L.T("Açık", "Light")), ("dark", L.T("Koyu", "Dark"))],
+            (settings, value) => settings with { Appearance = value }));
         var notify = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 2, 12, 2) };
         notify.Children.Add(Theme.Text(L.T("Kalıntı bildirimleri", "Leftover notifications"), 11.5, Theme.Primary));
         notify.Children.Add(PanelWindow.Switch(watcher.Settings.Notifications, on =>

@@ -15,8 +15,15 @@ public static class Theme
 {
     public static bool Light { get; private set; }
 
-    public static void Reload() => Light = Registry.GetValue(
-        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is 1;
+    internal static bool UsesLight(string? preference, bool windowsLight) => preference switch
+    {
+        "light" => true,
+        "dark" => false,
+        _ => windowsLight,
+    };
+
+    public static void Reload(string? preference) => Light = UsesLight(preference, Registry.GetValue(
+        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is 1);
 
     public static Brush Fg(double alpha) => Solid(Color.FromArgb((byte)(alpha * 255),
         (byte)(Light ? 0 : 255), (byte)(Light ? 0 : 255), (byte)(Light ? 0 : 255)));

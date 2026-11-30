@@ -70,12 +70,12 @@ public sealed class StripWindow : System.Windows.Window
                 ? System.Windows.Controls.Primitives.PlacementMode.Bottom
                 : System.Windows.Controls.Primitives.PlacementMode.Top;
         };
-        watcher.LanguageChanged += () =>
+        watcher.AppearanceChanged += () =>
         {
             item.ContextMenu = Menu();
             Render();
             if (Panel.IsVisible) PlacePanel();
-            Panel.Flyout.RefreshLanguage();
+            Panel.Flyout.RefreshAppearance();
         };
         item.MouseEnter += (_, _) => hover.Start();
         item.MouseLeftButtonUp += (_, _) => Clicked();
@@ -90,7 +90,7 @@ public sealed class StripWindow : System.Windows.Window
                 .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
             if (!toast.OfferWaiting(waiting, StripRect())) toast.Offer(watcher.Residues, StripRect());
         };
-        SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { Theme.Reload(); Render(); Panel.Render(); });
+        if (Primary) SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { watcher.ApplyAppearance(); });
     }
 
     /// The strip's own rectangle, in device-independent units.

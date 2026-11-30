@@ -5,9 +5,39 @@
 ports outlived their session. Hover for the process tree, ports and leftover candidates; close a leftover only
 after you confirm it.
 
-![AgentBar icon](assets/icon-256.png)
+<img src="assets/icon-256.png" alt="AgentBar icon" width="88">
+
+[![Release](https://img.shields.io/github/v/release/umutc6230/agentbar)](https://github.com/umutc6230/agentbar/releases/latest)
+![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)
+![.NET 8 and WPF](https://img.shields.io/badge/.NET_8-WPF-512BD4)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+[Download AgentBar](https://github.com/umutc6230/agentbar/releases/latest) · [Installation](#install) · [Configuration](#configuration) · [Build and test](#build-and-test)
 
 **Product Owner: Umut Çelik** · [X @umutc6230](https://x.com/umutc6230) · [GitHub umutc6230](https://github.com/umutc6230)
+
+## Contents
+
+- [Screenshots](#screenshots)
+- [What you see](#what-you-see)
+- [Features](#features)
+- [Closing things safely](#closing-things-safely)
+- [Install](#install)
+- [Configuration](#configuration)
+- [Privacy](#privacy)
+- [Scanner output](#scanner-output---probe)
+- [Architecture](#architecture)
+- [Build and test](#build-and-test)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Screenshots
+
+| Taskbar overview | Appearance settings |
+| --- | --- |
+| <img src="assets/screenshots/overview.png" alt="AgentBar overview with RAM, CPU, commit, and session rows" width="380"> | <img src="assets/screenshots/settings.png" alt="AgentBar settings with language and theme choices" width="380"> |
+
+The Details card keeps the same size across Activity, Settings, Hooks, AI, and About. Scroll within the card to reach longer settings or lists.
 
 ## What you see
 
@@ -40,11 +70,11 @@ services and WSL. A row opens a side card next to the panel.
   with a relation score and the reasons behind it.
 - **Services and ports.** Ollama, an OpenCode server and every listening port of agents and services, with
   local-only / network marks. A service or a port's process can be closed when you pick it on purpose.
-- **Claude Code hook (optional).** Details > Install hook, or `AgentBar.exe --install-hook`. Adds four entries
+- **Claude Code hook (optional).** Details > Hooks > Install, or `AgentBar.exe --install-hook`. Adds four entries
   to `~/.claude/settings.json` (Notification, UserPromptSubmit, Stop, SessionEnd), keeps your own hooks and
   writes a `.agentbar.bak` backup. Never on every tool call, so it does not slow Claude down. Remove with
-  Details > Remove hook or `--uninstall-hook`.
-- **Temporary files.** Details > Temporary files: old Playwright / Puppeteer browser profiles, npx caches and
+  Details > Hooks > Remove or `--uninstall-hook`.
+- **Temporary files.** Details > Activity > Temporary files: old Playwright / Puppeteer browser profiles, npx caches and
   folders you add in Settings. Only folders unchanged for 24 h and used by no running process are listed; links
   (junctions, symlinks) and git repositories are never touched. The ones you pick go to the **Recycle Bin**
   (never deleted permanently), each checked again right before it moves.
@@ -53,7 +83,7 @@ services and WSL. A row opens a side card next to the panel.
   UserPromptSubmit, Stop, as async hooks that never hold Codex; trust them once with `/hooks` in Codex). Formats
   checked against the official docs. OpenCode is not included: its event names could not be verified.
 - **Every monitor (optional).** Settings > Show on every monitor puts a strip on each taskbar.
-- **AI explanation (optional).** Details > AI explanation: an OpenRouter key (checked, then stored encrypted with
+- **AI explanation (optional).** Details > AI: an OpenRouter key (checked, then stored encrypted with
   Windows DPAPI; never shown again), a model from the live list (free-only filter), Test. Each session card then
   has **Explain with AI**: only the agent name, state, process names, port numbers and tags are sent (never command
   lines, paths or project names), with `data_collection: deny`. The answer is labelled as an AI suggestion and
@@ -107,21 +137,32 @@ Or build it:
 dotnet publish src/AgentBar -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o dist
 ```
 
-## Display language
+## Configuration
 
-AgentBar follows the Windows display language by default. Turkish Windows uses Turkish and other display languages use English. To override this, open **Details > Settings > Display language**, choose **Türkçe** or **English**. The interface updates immediately.
+Open **Details → Settings** to configure AgentBar. Preferences are stored per Windows user.
+
+| Setting | Behavior |
+| --- | --- |
+| Display language | Automatic follows the Windows display language. Turkish Windows uses Turkish, and other Windows languages use English. Choose **Türkçe** or **English** to override it. |
+| Theme | **Automatic (Windows)** follows the Windows taskbar theme. Select **Light** or **Dark** to override it. |
+| Protected processes | Add executable names that AgentBar should leave running. |
+| Custom agents | Add names with entries such as `aider.exe=Aider`. |
+| Extra cleanup folders | Add folders to scan for eligible temporary files. Review the candidates before confirming. |
+| Notifications, WSL, multiple monitors, wake behavior | Enable each feature independently. WSL inspection only queries running distributions. |
+
+Changes to language and theme apply immediately.
 
 ## Privacy
 
-No telemetry, no admin rights, and no network requests unless you turn on the AI explanation (then only to openrouter.ai, only when you ask). Command lines are read only to recognise agents and are
-never stored, logged or printed; environment variables, credentials, prompts and source code are never read.
-Stored, all in `%LOCALAPPDATA%\agentbar`: `settings.json`, `state.json` (peak memory of past sessions and
-when each live session last used CPU), the audit log and, with the hook, one small file per Claude Code session
-in `events\` (event name, working folder, time; never prompts or tool input).
+AgentBar scans processes locally, sends no telemetry, and runs without administrator rights. It reads process command lines to identify agents and does not include them in logs, probe output, or exports. Optional hooks record event names, timestamps, and project directories, without prompts or tool input.
+
+Optional AI features connect to OpenRouter when you request a model list, test, or explanation. AgentBar can read its OpenRouter API key from `OPENROUTER_API_KEY` or the local Windows DPAPI store. Session explanations send the agent name, state, process names, port numbers, and tags. The prompt excludes command lines, file paths, project names, and source code.
+
+Settings, session history, audit events, and hook events live in `%LOCALAPPDATA%\agentbar`. Review local paths and process names before sharing exported diagnostics.
 
 ## Uninstall
 
-Remove the hook (Details > Remove hook, or `AgentBar.exe --uninstall-hook`), turn off Launch at login, quit
+Remove the hook (Details > Hooks > Remove, or `AgentBar.exe --uninstall-hook`), turn off Launch at login, quit
 AgentBar (panel > Quit), then delete `%LOCALAPPDATA%\Programs\AgentBar` and
 `%LOCALAPPDATA%\agentbar`.
 
@@ -143,17 +184,34 @@ src\AgentBar\bin\Release\net8.0-windows\AgentBar.exe --probe | more
 
 Unknown values are `null`, never 0. Command lines are read only to recognise agents and never printed.
 
-**Product Owner: Umut Çelik** · [X @umutc6230](https://x.com/umutc6230) · [GitHub umutc6230](https://github.com/umutc6230)
+## Architecture
 
-## Principles
+AgentBar is a native Windows desktop application built with C#, .NET 8, and WPF. The scanner samples Windows processes and network endpoints, identifies supported agents, and groups descendants by session. The watcher keeps recent activity and feeds the taskbar strip, overview panel, and details card. The action planner validates process identity and applies protection rules before a confirmed operation.
 
-- Observe first, suggest second, act last. A scan never closes anything by itself.
-- Nothing is closed without your confirmation, and never just because it has been quiet for a while.
-- Local only: no network requests, no telemetry, no admin rights. No credentials, environment variables,
-  prompts or source code are read.
+| Location | Purpose |
+| --- | --- |
+| [src/AgentBar](src/AgentBar) | WPF windows, process scanner, session model, hooks, and action planning |
+| [tests/AgentBar.Tests](tests/AgentBar.Tests) | xUnit coverage for process detection, ownership, localization, cleanup, and safety guards |
+| [assets](assets) | Application icon and screenshots |
+| [.github/workflows](.github/workflows) | Windows build, tests, and release packaging |
+
+## Build and test
+
+Use the .NET 8 SDK on Windows x64.
+
+```powershell
+dotnet build -c Release
+dotnet test -c Release --no-build
+```
+
+The release workflow packages a framework-dependent and a standalone Windows x64 executable and generates a SHA-256 manifest. Use the standalone build on systems without the .NET 8 Desktop Runtime.
+
+## Contributing
+
+Open an issue with the Windows version, AgentBar version, and steps to reproduce. For agent detection issues, include the agent distribution type and a sanitized executable name or `--probe` excerpt. Contributions that change process actions should include tests for the relevant protection rules.
+
+For a possible security vulnerability, use GitHub's private vulnerability reporting when available. Avoid posting credentials, command lines, or unsanitized logs in public issues.
 
 ## License
 
-Apache-2.0, see [LICENSE](LICENSE). The taskbar strip and panel code will be adapted from
-[LimitBar for Windows](https://github.com/umutc6230/winlimitbar) (MIT); its notice will be kept in
-`THIRD_PARTY_NOTICES.md`.
+AgentBar is distributed under the [Apache License 2.0](LICENSE). The taskbar strip and panel build on the MIT-licensed [LimitBar for Windows](https://github.com/umutc6230/winlimitbar). See [third-party notices](THIRD_PARTY_NOTICES.md) for attribution.
