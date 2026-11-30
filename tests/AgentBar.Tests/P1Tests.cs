@@ -60,6 +60,34 @@ public class P1Tests : IDisposable
     }
 
     [Fact]
+    public void GeminiAndCodexGetTheirOwnFormats()
+    {
+        var gemini = Path.Combine(dir, "gemini.json");
+        var codex = Path.Combine(dir, "hooks.json");
+        File.WriteAllText(codex, """{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "mine.cmd", "timeout": 10 } ] } ] } }""");
+        var g = HookInstaller.Targets.Single(t => t.Id == "gemini") with { Path = gemini };
+        var c = HookInstaller.Targets.Single(t => t.Id == "codex") with { Path = codex };
+        HookInstaller.Install(g, @"C:\\A\\AgentBar.exe");
+        HookInstaller.Install(c, @"C:\\A\\AgentBar.exe");
+
+        var gj = JsonNode.Parse(File.ReadAllText(gemini))!;
+        Assert.Equal(5000, gj["hooks"]!["Notification"]![0]!["hooks"]![0]!["timeout"]!.GetValue<int>());   // milliseconds
+        Assert.NotNull(gj["hooks"]!["AfterAgent"]);
+        var cj = JsonNode.Parse(File.ReadAllText(codex))!;
+        var ours = cj["hooks"]!["PermissionRequest"]![0]!["hooks"]![0]!;
+        Assert.Equal(5, ours["timeout"]!.GetValue<int>());                                                // seconds
+        Assert.True(ours["async"]!.GetValue<bool>());                                                     // never holds Codex
+        Assert.Equal(2, cj["hooks"]!["Stop"]!.AsArray().Count);                                            // the user's hook stays
+        HookInstaller.Uninstall(c);
+        Assert.Contains("mine.cmd", File.ReadAllText(codex));
+        Assert.DoesNotContain("AgentBar", File.ReadAllText(codex));
+    }
+
+    [Fact]
+    public void CodexPermissionRequestMeansWaiting() =>
+        Assert.True(new HookState("PermissionRequest", null, DateTime.UtcNow).InputRequired);
+
+    [Fact]
     public void BrokenSettingsAreLeftAlone()
     {
         var path = Path.Combine(dir, "settings.json");

@@ -5,13 +5,13 @@ using System.Text.Json.Nodes;
 
 namespace AgentBar;
 
-/// The last thing a Claude Code session told us through its hooks (PRD 7.8). Only the event name, the working
-/// folder and the time are kept: never prompts, tool input or notification text.
+/// The last thing an agent session told us through its hooks (PRD 7.8): Claude Code, Gemini CLI or Codex. Only
+/// the event name, the working folder and the time are kept: never prompts, tool input or notification text.
 public sealed record HookState(string Event, string? Cwd, DateTime AtUtc)
 {
-    /// Claude Code waits for the user (a permission prompt or an idle prompt): "Notification" until the next
-    /// prompt or tool call.
-    public bool InputRequired => Event == "Notification";
+    /// Waiting for the user: Claude Code / Gemini "Notification" (Gemini sends it for tool permission prompts),
+    /// Codex "PermissionRequest". Cleared by the next prompt, turn end, or the session using CPU again.
+    public bool InputRequired => Event is "Notification" or "PermissionRequest";
 
     public string? Project => Cwd is { Length: > 0 } c ? Path.GetFileName(c.TrimEnd('\\', '/')) : null;
 }
@@ -20,7 +20,8 @@ public static class Hooks
 {
     public static string Dir => Path.Combine(AppData.Dir, "events");
 
-    static readonly HashSet<string> Kept = ["Notification", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionStart", "SessionEnd"];
+    static readonly HashSet<string> Kept =
+        ["Notification", "PermissionRequest", "UserPromptSubmit", "BeforeAgent", "AfterAgent", "PreToolUse", "PostToolUse", "Stop", "SessionStart", "SessionEnd"];
 
     /// `AgentBar.exe --hook`: run by Claude Code with the hook payload on stdin. Finds the claude.exe that ran
     /// it, writes one small file for that session and exits at once. Never blocks or fails the agent.
@@ -32,7 +33,7 @@ public static class Hooks
             var ev = payload?["hook_event_name"]?.GetValue<string>();
             if (ev == null || !Kept.Contains(ev)) return 0;
             var cwd = payload?["cwd"]?.GetValue<string>();
-            if (ClaudeAncestor() is not { } claude) return 0;
+            if (AgentAncestor() is not { } claude) return 0;
             Directory.CreateDirectory(Dir);
             var file = Path.Combine(Dir, $"{claude.Pid}-{claude.CreateTime}.json");
             if (ev == "SessionEnd") { File.Delete(file); return 0; }
@@ -52,16 +53,17 @@ public static class Hooks
         return new string(buf, 0, n);
     }
 
-    /// Our nearest claude.exe ancestor (the hook runs as claude.exe > shell > AgentBar.exe).
-    static ProcInfo? ClaudeAncestor()
+    /// The nearest ancestor that is an agent (the hook runs as agent > shell > AgentBar.exe): claude.exe, the
+    /// Codex binary, the node process of Gemini CLI... matched with the same signatures as the scanner.
+    static ProcInfo? AgentAncestor()
     {
-        var tree = new ProcTree(Processes.Snapshot());
-        var me = Processes.Snapshot().First(p => p.Pid == Environment.ProcessId);
-        var p = tree.Get(me.Id);
+        var snap = Processes.Snapshot();
+        var tree = new ProcTree(snap);
+        var p = tree.Get(snap.First(x => x.Pid == Environment.ProcessId).Id);
         for (var i = 0; p != null && i < 16; i++)
         {
             p = tree.Parent(p);
-            if (p != null && p.Image.Equals("claude.exe", StringComparison.OrdinalIgnoreCase)) return p;
+            if (p != null && Agents.IsCandidate(p) && Agents.Match(p, ProcDetails.Read(p.Id)) is { Signature.Kind: AgentKind.Agent }) return p;
         }
         return null;
     }
@@ -92,17 +94,33 @@ public static class Hooks
     }
 }
 
-/// Adds or removes AgentBar's hook entries in Claude Code's settings.json, keeping everything else as it was
-/// and a backup next to it. Only on the user's click.
+/// One agent's hook settings file. <paramref name="TimeoutMs"/>: Gemini counts milliseconds, the others seconds.
+public sealed record HookTarget(string Id, string Name, string Path, string[] Events, bool TimeoutMs = false, bool Async = false, string? Note = null);
+
+/// Adds or removes AgentBar's hook entries in an agent's settings file, keeping everything else as it was and a
+/// backup next to it. Only on the user's click. Formats verified against the official docs and the files on this
+/// machine (2026-11-30): {"hooks": {Event: [{"hooks": [{"type": "command", "command": ..., "timeout": ...}]}]}}.
 public static class HookInstaller
 {
-    // rare events only: a hook on every tool call would start AgentBar.exe (~0.2 s) before each one
-    static readonly string[] Events = ["Notification", "UserPromptSubmit", "Stop", "SessionEnd"];
-    static readonly string[] Cleanup = [.. Events, "PreToolUse", "PostToolUse"];
+    static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     public static string SettingsPath =>
-        Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } d ? d
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "settings.json");
+        System.IO.Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } d ? d
+            : System.IO.Path.Combine(Home, ".claude"), "settings.json");
+
+    // rare events only: a hook on every tool call would start AgentBar.exe (~0.2 s) before each one
+    public static IReadOnlyList<HookTarget> Targets =>
+    [
+        new("claude", "Claude Code", SettingsPath, ["Notification", "UserPromptSubmit", "Stop", "SessionEnd"]),
+        new("gemini", "Gemini CLI", System.IO.Path.Combine(Home, ".gemini", "settings.json"),
+            ["Notification", "BeforeAgent", "AfterAgent", "SessionEnd"], TimeoutMs: true),
+        new("codex", "Codex", System.IO.Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } c ? c : System.IO.Path.Combine(Home, ".codex"), "hooks.json"),
+            ["PermissionRequest", "UserPromptSubmit", "Stop"], Async: true,
+            Note: L.T("Codex yeni hook'ları bir kez onaylamanı ister: Codex'te /hooks yazıp AgentBar girdilerine güven.",
+                "Codex asks you to trust new hooks once: type /hooks in Codex and trust the AgentBar entries.")),
+    ];
+
+    static readonly string[] Cleanup = ["Notification", "PermissionRequest", "UserPromptSubmit", "BeforeAgent", "AfterAgent", "Stop", "SessionEnd", "PreToolUse", "PostToolUse"];
 
     static string Command(string exe) => $"\"{exe}\" --hook";
 
@@ -116,24 +134,28 @@ public static class HookInstaller
         catch (Exception) { return false; }
     }
 
-    /// Returns a short result for the UI. Throws nothing.
-    public static string Install(string exe, string? path = null) => Change(path ?? SettingsPath, root =>
+    /// Claude Code (kept for the CLI flag and existing callers).
+    public static string Install(string exe, string? path = null) => Install(Targets[0] with { Path = path ?? Targets[0].Path }, exe);
+
+    public static string Uninstall(string? path = null) => Uninstall(Targets[0] with { Path = path ?? Targets[0].Path });
+
+    public static string Install(HookTarget t, string exe) => Change(t.Path, root =>
     {
         var hooks = root["hooks"] as JsonObject ?? new JsonObject();
         root["hooks"] = hooks;
-        foreach (var ev in Events)
+        foreach (var ev in t.Events)
         {
             var list = hooks[ev] as JsonArray ?? new JsonArray();
             hooks[ev] = list;
             if (list.ToJsonString().Contains("AgentBar.exe", StringComparison.OrdinalIgnoreCase)) continue;
-            list.Add(new JsonObject
-            {
-                ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = Command(exe), ["timeout"] = 5 }),
-            });
+            var handler = new JsonObject { ["type"] = "command", ["command"] = Command(exe), ["timeout"] = t.TimeoutMs ? 5000 : 5 };
+            if (t.Async) handler["async"] = true;   // observe only, never hold the agent
+            list.Add(new JsonObject { ["hooks"] = new JsonArray(handler) });
         }
-    }, L.T("Hook kuruldu. Yeni başlayan Claude Code oturumlarında etkin olur.", "Hooks installed. New Claude Code sessions pick them up."));
+    }, L.T($"{t.Name} hook'u kuruldu. Yeni başlayan oturumlarda etkin olur.", $"{t.Name} hook installed. New sessions pick it up.")
+        + (t.Note is { } n ? " " + n : ""));
 
-    public static string Uninstall(string? path = null) => Change(path ?? SettingsPath, root =>
+    public static string Uninstall(HookTarget t) => Change(t.Path, root =>
     {
         if (root["hooks"] is not JsonObject hooks) return;
         foreach (var ev in Cleanup)
@@ -144,7 +166,7 @@ public static class HookInstaller
             if (list.Count == 0) hooks.Remove(ev);
         }
         if (hooks.Count == 0) root.Remove("hooks");
-    }, L.T("Hook kaldırıldı.", "Hooks removed."));
+    }, L.T($"{t.Name} hook'u kaldırıldı.", $"{t.Name} hook removed."));
 
     static string Change(string path, Action<JsonObject> edit, string done)
     {
@@ -155,10 +177,14 @@ public static class HookInstaller
             {
                 var text = File.ReadAllText(path);
                 root = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
-                    ?? throw new InvalidDataException("settings.json is not an object");
+                    ?? throw new InvalidDataException("settings file is not an object");
                 File.Copy(path, path + ".agentbar.bak", overwrite: true);
             }
-            else root = new JsonObject();
+            else
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                root = new JsonObject();
+            }
             edit(root);
             AppData.WriteAtomic(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             return done;

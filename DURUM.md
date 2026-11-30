@@ -121,6 +121,17 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
   TermFlow (GroupByParent). Windsurf/Trae/Qoder/PearAI klasorleri bos (kaldirilmis). Test 138/138.
 - [x] FR-G01 guvenlik gozlemleri (test 146/146, kuruldu): oturum agacinda yukseltilmis (elevated) surec ve kodlanmis PowerShell
   (-enc/-EncodedCommand) -> ProcessView.Elevated/Encoded (bellekte, saklanmaz) -> Warn etiketleri. Test + kurulum.
+- [~] Son 4 madde (kullanici 2026-11-30 "bunlari ekle"):
+  - [ ] WSL gercek dogrulama: Ubuntu kisa sure baslatilir, icinde exec -a claude sleep ile test sureci, AgentBar
+    --probe-wsl, sonra wsl --terminate Ubuntu (eski durumuna doner).
+  - [ ] Olaylar: Gemini (~/.gemini/settings.json hooks: Notification ToolPermission, BeforeAgent, AfterAgent,
+    SessionEnd; timeout ms), Codex (~/.codex/hooks.json PermissionRequest/UserPromptSubmit/Stop, kullanici /hooks
+    ile trust etmeli). Hooks.Receive en yakin ajan atasini imzayla bulur. OpenCode: olay adlari belgede
+    dogrulanamadi (404) -> eklenmez.
+  - [ ] Ikinci monitor: Shell_SecondaryTrayWnd basina serit (istege bagli ayar).
+  - [ ] AI aciklama: AiSettings (OpenRouter, anahtar DPAPI secrets.bin, /api/v1/key dogrula, /api/v1/models cache
+    24 sa, ucretsiz filtresi, Test), oturum kartinda "AI ile acikla" (yalniz redakte ozet; komut satiri/yol yok,
+    data_collection deny). Brain karari 2026-11-15-ai-ayarlari-standardi.md.
 - Calisan surec: kurulu AgentBar.exe acik; derlemeden once Stop-Process -Name AgentBar.
 
 ## Acik sorunlar

@@ -797,18 +797,24 @@ public sealed class FlyoutWindow : CardWindow
         into.Children.Add(Note(L.T("Yalnız çalışan dağıtımlara bakar, kapalı olanı başlatmaz. Salt okunur.", "Only running distributions; never starts one. Read only."), Theme.Tertiary, 10.5));
 
         into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
-        into.Children.Add(Caps("Claude Code hook").With(t => t.Margin = new Thickness(12, 2, 12, 2)));
-        var installed = HookInstaller.Installed();
-        into.Children.Add(Note(installed
-            ? L.T("Kurulu: onay bekleyen oturumlar ve proje klasörü görünür.", "Installed: waiting sessions and project folders show up.")
-            : L.T("Kurulursa Claude Code onay beklediğinde haber verir ve proje klasörünü gösterir. ~/.claude/settings.json yedeklenir, mevcut hook'ların korunur.",
-                "Tells you when Claude Code waits for you and shows its project folder. ~/.claude/settings.json is backed up; your hooks stay."), Theme.Secondary, 11));
-        var hookBtn = installed
-            ? Button(L.T("Hook'u kaldır", "Remove hook"), () => { outcome = HookInstaller.Uninstall(); Render(); }, Theme.Accent)
-            : Button(L.T("Hook'u kur", "Install hook"), () => { outcome = HookInstaller.Install(Environment.ProcessPath ?? "AgentBar.exe"); Render(); }, Theme.Accent);
-        hookBtn.HorizontalAlignment = HorizontalAlignment.Left;
-        hookBtn.Margin = new Thickness(6, 0, 0, 0);
-        into.Children.Add(hookBtn);
+        into.Children.Add(Caps(L.T("Ajan hook'ları", "Agent hooks")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));
+        into.Children.Add(Note(L.T("Kurulursa ajan onay beklediğinde haber verir ve proje klasörünü gösterir. Ayar dosyası yedeklenir (.agentbar.bak), mevcut hook'ların korunur. Her araç çağrısında çalışmaz.",
+            "Tells you when an agent waits for you and shows its project folder. The settings file is backed up (.agentbar.bak); your hooks stay. Never runs on every tool call."), Theme.Secondary, 11));
+        foreach (var t in HookInstaller.Targets)
+        {
+            var row = new DockPanel { Margin = new Thickness(12, 1, 6, 1), LastChildFill = true };
+            var on = HookInstaller.Installed(t.Path);
+            var exists = System.IO.File.Exists(t.Path) || System.IO.Directory.Exists(System.IO.Path.GetDirectoryName(t.Path));
+            var btn = on
+                ? Button(L.T("Kaldır", "Remove"), () => { outcome = HookInstaller.Uninstall(t); Render(); }, Theme.Accent)
+                : Button(L.T("Kur", "Install"), () => { outcome = HookInstaller.Install(t, Environment.ProcessPath ?? "AgentBar.exe"); Render(); }, Theme.Accent, exists);
+            DockPanel.SetDock(btn, Dock.Right);
+            row.Children.Add(btn);
+            row.Children.Add(Theme.Text(t.Name + "  " + (on ? L.T("· kurulu", "· installed") : exists ? "" : L.T("· yüklü değil", "· not installed")), 11.5,
+                on ? Theme.Primary : Theme.Secondary).With(x => x.VerticalAlignment = VerticalAlignment.Center));
+            into.Children.Add(row);
+        }
+        if (outcome != null && page == Page.Details) into.Children.Add(Note(outcome, Theme.Tertiary, 11));
 
         into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
         into.Children.Add(Caps(L.T("Hakkında", "About")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));

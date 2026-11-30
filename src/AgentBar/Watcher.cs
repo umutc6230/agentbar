@@ -98,7 +98,8 @@ public sealed class Watcher
     /// a hook on every tool call.
     public HookState? HookFor(SessionView s)
     {
-        if (s.Processes.Count == 0 || !HookStates.TryGetValue(s.Processes[0].Id, out var h)) return null;
+        var h = s.Processes.Select(p => HookStates.TryGetValue(p.Id, out var x) ? x : null).OfType<HookState>().MaxBy(x => x.AtUtc);
+        if (h == null) return null;
         if (h.InputRequired && activity.TryGetValue(s.Key, out var a) && a.LastActive > h.AtUtc.AddSeconds(5))
             return h with { Event = "Resumed" };
         return h;

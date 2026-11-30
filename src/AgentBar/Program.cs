@@ -58,6 +58,13 @@ public static class Program
             foreach (var g in errors.GroupBy(e => e)) w.WriteLine($"  {g.Count()} x {g.Key}");
             return errors.Count == 0 ? 0 : 1;
         }
+        if (args.Contains("--probe-wsl"))
+        {
+            // read only: agents inside running WSL distributions (a stopped one is never started)
+            var w = Out();
+            foreach (var a in Wsl.Scan()) w.WriteLine($"{a.Distro}  pid {a.Pid}  {a.Name}  {L.Bytes(a.RssBytes)}");
+            return 0;
+        }
         if (args.Contains("--scan-temp"))
         {
             // read only: lists what the Temporary files card would offer, moves nothing
