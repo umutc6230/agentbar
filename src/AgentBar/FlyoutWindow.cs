@@ -782,6 +782,16 @@ public sealed class FlyoutWindow : CardWindow
             Render();
         }));
         into.Children.Add(wsl);
+        var monitors = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
+        monitors.Children.Add(Theme.Text(L.T("Tüm monitörlerde göster", "Show on every monitor"), 11.5, Theme.Primary));
+        monitors.Children.Add(PanelWindow.Switch(watcher.Settings.AllMonitors, on =>
+        {
+            watcher.Settings = watcher.Settings with { AllMonitors = on };
+            try { watcher.Settings.Save(); } catch (Exception) { }
+            Screens.Apply();
+            Render();
+        }));
+        into.Children.Add(monitors);
         var awake = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
         awake.Children.Add(Theme.Text(L.T("Ajan çalışırken uykuya geçme", "Stay awake while an agent works"), 11.5, Theme.Primary));
         awake.Children.Add(PanelWindow.Switch(watcher.Settings.KeepAwake, on =>

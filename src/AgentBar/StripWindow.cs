@@ -29,9 +29,14 @@ public sealed class StripWindow : System.Windows.Window
     /// The panel stays open while this is true (a confirmation is on screen).
     public Func<bool>? HoldPanel { get; set; }
 
-    public StripWindow(Watcher watcher)
+    /// The taskbar this strip sits on: zero for the primary one, else a Shell_SecondaryTrayWnd (another monitor).
+    readonly IntPtr secondaryTray;
+    bool Primary => secondaryTray == IntPtr.Zero;
+
+    public StripWindow(Watcher watcher, IntPtr secondaryTray = default)
     {
         this.watcher = watcher;
+        this.secondaryTray = secondaryTray;
         Panel = new PanelWindow(watcher) { Relayout = PlacePanel };
         HoldPanel = () => Panel.Flyout.Holding;
         hover = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Input, (_, _) => Track(), Dispatcher);
@@ -60,7 +65,7 @@ public sealed class StripWindow : System.Windows.Window
         toast.Clicked = () => { ShowPanel(pin: true); Panel.Flyout.Open(FlyoutWindow.Page.Residues, null); };
         watcher.Changed += () =>
         {
-            if (!watcher.Settings.Notifications || Panel.IsVisible || !IsVisible || watcher.Last == null) return;
+            if (!Primary || !watcher.Settings.Notifications || Panel.IsVisible || !IsVisible || watcher.Last == null) return;   // one notice, not one per screen
             var waiting = watcher.Last.Sessions.Where(s => watcher.HookFor(s)?.InputRequired == true)
                 .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
             if (!toast.OfferWaiting(waiting, StripRect())) toast.Offer(watcher.Residues, StripRect());
@@ -228,8 +233,17 @@ public sealed class StripWindow : System.Windows.Window
             return;
         }
         if (!IsVisible) Show();
-        var tb = Native.Taskbar(out var notify);
-        var neighbour = Native.LimitBarStrip(tb) ?? notify;
+        Native.RECT tb, notify;
+        if (Primary) tb = Native.Taskbar(out notify);
+        else
+        {
+            // another monitor's taskbar: no notification area; keep clear of its clock at the right end
+            if (!Native.IsWindow(secondaryTray)) { Close(); return; }
+            tb = Native.Rect(secondaryTray);
+            var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            notify = tb with { Left = tb.Right - (int)(150 * dpi) };
+        }
+        var neighbour = (Primary ? Native.LimitBarStrip(tb) : null) ?? notify;
         if (!force && tb.Equals(lastTaskbar) && neighbour.Equals(lastNeighbour) && Native.IsTopmostAbove(hwnd))
             return;
         lastTaskbar = tb;
@@ -339,6 +353,18 @@ static partial class Native
     }
 
     public static RECT Rect(IntPtr h) { GetWindowRect(h, out var r); return r; }
+
+    [DllImport("user32")] public static extern bool IsWindow(IntPtr h);
+
+    /// Taskbars on the other monitors (Shell_SecondaryTrayWnd), in z-order.
+    public static List<IntPtr> SecondaryTaskbars()
+    {
+        var list = new List<IntPtr>();
+        for (var h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_SecondaryTrayWnd", null); h != IntPtr.Zero;
+             h = FindWindowEx(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null))
+            list.Add(h);
+        return list;
+    }
 
     /// The primary taskbar and its notification area (falls back to the bottom-right of the screen).
     public static RECT Taskbar(out RECT notify)

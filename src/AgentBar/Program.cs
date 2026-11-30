@@ -98,6 +98,7 @@ public static class Program
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         var watcher = new Watcher();
         new StripWindow(watcher).Show();
+        Screens.Watch(watcher);
         watcher.Start();
         var code = app.Run();
         watcher.Stop();
@@ -122,4 +123,31 @@ public static class Program
 
     [DllImport("kernel32")]
     static extern bool AttachConsole(int pid);
+}
+
+/// Strips on the other monitors' taskbars (Settings > show on all monitors), rebuilt when displays change.
+public static class Screens
+{
+    static readonly List<StripWindow> extra = [];
+    static Watcher? watcher;
+
+    public static void Watch(Watcher w)
+    {
+        watcher = w;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => System.Windows.Application.Current.Dispatcher.BeginInvoke(Apply);
+        Apply();
+    }
+
+    public static void Apply()
+    {
+        foreach (var s in extra) s.Close();
+        extra.Clear();
+        if (watcher?.Settings.AllMonitors != true) return;
+        foreach (var tray in Native.SecondaryTaskbars())
+        {
+            var strip = new StripWindow(watcher, tray);
+            strip.Show();
+            extra.Add(strip);
+        }
+    }
 }
