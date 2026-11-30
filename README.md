@@ -48,6 +48,16 @@ services and WSL. A row opens a side card next to the panel.
   folders you add in Settings. Only folders unchanged for 24 h and used by no running process are listed; links
   (junctions, symlinks) and git repositories are never touched. The ones you pick go to the **Recycle Bin**
   (never deleted permanently), each checked again right before it moves.
+- **Agent hooks (optional).** Besides Claude Code: **Gemini CLI** (`~/.gemini/settings.json`: Notification for tool
+  permission, BeforeAgent, AfterAgent, SessionEnd) and **Codex** (`~/.codex/hooks.json`: PermissionRequest,
+  UserPromptSubmit, Stop, as async hooks that never hold Codex; trust them once with `/hooks` in Codex). Formats
+  checked against the official docs. OpenCode is not included: its event names could not be verified.
+- **Every monitor (optional).** Settings > Show on every monitor puts a strip on each taskbar.
+- **AI explanation (optional).** Details > AI explanation: an OpenRouter key (checked, then stored encrypted with
+  Windows DPAPI; never shown again), a model from the live list (free-only filter), Test. Each session card then
+  has **Explain with AI**: only the agent name, state, process names, port numbers and tags are sent (never command
+  lines, paths or project names), with `data_collection: deny`. The answer is labelled as an AI suggestion and
+  can not trigger anything.
 - **GPU.** Per-process GPU % and dedicated VRAM from the counters Task Manager uses.
 - **Stay awake (optional).** Blocks sleep only while an agent is working; released when it stops or AgentBar quits.
 - **Your own agents.** Details > Settings: `aider.exe=Aider, goose.exe=Goose`. Built-in agents cannot be overridden.
@@ -99,7 +109,7 @@ dotnet publish src/AgentBar -c Release -r win-x64 --self-contained false -p:Publ
 
 ## Privacy
 
-No network requests, no telemetry, no admin rights. Command lines are read only to recognise agents and are
+No telemetry, no admin rights, and no network requests unless you turn on the AI explanation (then only to openrouter.ai, only when you ask). Command lines are read only to recognise agents and are
 never stored, logged or printed; environment variables, credentials, prompts and source code are never read.
 Stored, all in `%LOCALAPPDATA%\agentbar`: `settings.json`, `state.json` (peak memory of past sessions and
 when each live session last used CPU), the audit log and, with the hook, one small file per Claude Code session

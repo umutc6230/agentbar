@@ -29,6 +29,16 @@ public sealed class FlyoutWindow : CardWindow
     string? outcome;
     bool confirmPurge;
 
+    // AI (optional): settings state and per-session explanations
+    readonly Ai ai = new();
+    List<ModelInfo> aiModels = [];
+    string aiSearch = "";
+    bool aiFreeOnly = true;
+    string? aiNote;
+    bool aiConfirmDelete;
+    readonly Dictionary<string, string> aiAnswers = [];
+    readonly HashSet<string> aiBusy = [];
+
     // bulk close of idle sessions
     enum Bulk { None, Confirm, Running, Done }
     Bulk bulk;
@@ -203,6 +213,23 @@ public sealed class FlyoutWindow : CardWindow
             Render();
         }, Theme.Accent));
         var root = scan.All.FirstOrDefault(p => p.Id == s.Processes[0].Id);
+        if (AiKey.ApiKey != null && watcher.Settings.AiModel is { } model)
+            buttons.Children.Add(Button(aiBusy.Contains(s.Key) ? L.T("AI düşünüyor...", "AI thinking...") : L.T("AI ile açıkla", "Explain with AI"), () =>
+            {
+                if (!aiBusy.Add(s.Key)) return;
+                var summary = Ai.Summary(s, watcher.IdleFor(s.Key), PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s), watcher.GpuFor(s)));
+                Render();
+                ai.Explain(AiKey.ApiKey!, model, summary).ContinueWith(t => Dispatcher.Invoke(() =>
+                {
+                    var r = t.Result;
+                    aiAnswers[s.Key] = r.Ok
+                        ? r.Text + (r.Truncated ? L.T("\n(yanıt kesildi)", "\n(answer cut off)") : "")
+                            + $"\n{r.Seconds:0.0} sn" + (r.Cost is { } c ? $" · ${c:0.####}" : "")
+                        : "⚠ " + r.Text;
+                    aiBusy.Remove(s.Key);
+                    Render();
+                }));
+            }, Theme.Accent, !aiBusy.Contains(s.Key)));
         buttons.Children.Add(Button(L.T("Öne getir", "Show"), () =>
         {
             if (!Native.FocusLauncher(scan, s.Processes[0].Id)) { outcome = L.T("Bu oturumun penceresi bulunamadı.", "No window found for this session."); Render(); }
@@ -213,6 +240,20 @@ public sealed class FlyoutWindow : CardWindow
             StartPlan(Actions.Plan(root, $"{s.Name} PID {s.RootPid}", s.Key, scan, DateTime.UtcNow, UserProtected()), s.Key);
         }, Theme.Hot, root != null && !Holding));
         sp.Children.Add(buttons);
+        if (aiAnswers.TryGetValue(s.Key, out var answer))
+            sp.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 5, 8, 6), Margin = new Thickness(0, 2, 0, 4),
+                Background = Theme.Fg(0.05), BorderBrush = Theme.Accent, BorderThickness = new Thickness(1, 0, 0, 0),
+                Child = new StackPanel
+                {
+                    Children =
+                    {
+                        Theme.Text(L.T("AI önerisi (yalnız bilgi; bir şey yapmaz)", "AI suggestion (information only; does nothing)"), 10, Theme.Accent, FontWeights.SemiBold),
+                        Theme.Text(answer, 11, Theme.Primary).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 2, 0, 0); }),
+                    },
+                },
+            });
         if (open) sp.Children.Add(TreeBlock(s));
         return sp;
     }
@@ -556,6 +597,124 @@ public sealed class FlyoutWindow : CardWindow
         }));
     }
 
+    // MARK: AI settings
+
+    void AiSection(StackPanel into)
+    {
+        into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
+        into.Children.Add(Caps(L.T("AI açıklaması (isteğe bağlı)", "AI explanation (optional)")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));
+        into.Children.Add(Note(L.T("OpenRouter ile bir oturumu açıklatır. Gönderilen yalnız ajan adı, durum, süreç adları, port numaraları ve etiketler; komut satırı, dosya yolu, proje adı gönderilmez. Veri toplamayan sağlayıcılar istenir. Anahtar bu bilgisayarda şifreli (DPAPI) saklanır.",
+            "Explains a session through OpenRouter. Only the agent name, state, process names, port numbers and tags are sent; never command lines, paths or project names. Providers that keep data are excluded. The key is stored encrypted for this Windows user (DPAPI)."), Theme.Tertiary, 10.5));
+
+        var key = AiKey.ApiKey;
+        var keyRow = new DockPanel { Margin = new Thickness(12, 2, 6, 2), LastChildFill = true };
+        if (key != null)
+        {
+            if (!aiConfirmDelete && !AiKey.FromEnvironment)
+                keyRow.Children.Add(Button(L.T("Sil...", "Delete..."), () => { aiConfirmDelete = true; Render(); }, Theme.Accent).With(b => DockPanel.SetDock(b, Dock.Right)));
+            else if (aiConfirmDelete)
+            {
+                var yes = Button(L.T("Sil", "Delete"), () => { AiKey.Delete(); aiConfirmDelete = false; aiNote = L.T("Anahtar silindi.", "Key deleted."); Render(); }, Theme.Hot);
+                var no = Button(L.T("Vazgeç", "Cancel"), () => { aiConfirmDelete = false; Render(); });
+                DockPanel.SetDock(yes, Dock.Right);
+                DockPanel.SetDock(no, Dock.Right);
+                keyRow.Children.Add(yes);
+                keyRow.Children.Add(no);
+            }
+            keyRow.Children.Add(Theme.Text(L.T("Anahtar: ", "Key: ") + AiKey.Mask(key) + (AiKey.FromEnvironment ? L.T(" (ortam değişkeninden)", " (from environment)") : ""), 11.5, Theme.Primary)
+                .With(t => t.VerticalAlignment = VerticalAlignment.Center));
+            into.Children.Add(keyRow);
+        }
+        else
+        {
+            var box = new PasswordBox { Margin = new Thickness(12, 2, 6, 2), FontSize = 11.5, Background = Theme.Fg(0.06), Foreground = Theme.Primary, BorderBrush = Theme.PanelBorder, Padding = new Thickness(4, 2, 4, 2) };
+            box.PreviewMouseDown += (_, _) => { Native.Activate(this); box.Focus(); };
+            var save = Button(L.T("Doğrula ve kaydet", "Check and save"), () =>
+            {
+                var k = box.Password.Trim().Trim('"', '\'');
+                if (k.Length < 10) { aiNote = L.T("Anahtar çok kısa.", "Key too short."); Render(); return; }
+                aiNote = L.T("Doğrulanıyor...", "Checking...");
+                Render();
+                ai.Validate(k).ContinueWith(t => Dispatcher.Invoke(() =>
+                {
+                    if (t.Result is { } err) aiNote = "⚠ " + err;
+                    else
+                    {
+                        try { AiKey.Save(k); aiNote = L.T("Anahtar doğrulandı ve kaydedildi.", "Key checked and saved."); }
+                        catch (Exception e) { aiNote = L.T("Kaydedilemedi: ", "Could not save: ") + e.Message; }
+                    }
+                    Render();
+                }));
+            }, Theme.Accent);
+            DockPanel.SetDock(save, Dock.Right);
+            keyRow.Children.Add(save);
+            keyRow.Children.Add(Theme.Text(L.T("OpenRouter anahtarı:", "OpenRouter key:"), 11.5, Theme.Secondary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+            into.Children.Add(keyRow);
+            into.Children.Add(box);
+        }
+
+        // model picker: search, free only, a few matches, the chosen one
+        var chosen = watcher.Settings.AiModel;
+        into.Children.Add(Theme.Text(L.T("Model: ", "Model: ") + (chosen ?? L.T("seçilmedi", "none")), 11.5, chosen == null ? Theme.Secondary : Theme.Primary, FontWeights.SemiBold)
+            .With(t => { t.Margin = new Thickness(12, 4, 12, 1); t.TextTrimming = TextTrimming.CharacterEllipsis; }));
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 0) };
+        tools.Children.Add(Button(aiModels.Count == 0 ? L.T("Modelleri getir", "Load models") : L.T("Yenile", "Refresh"), () =>
+        {
+            aiNote = L.T("Model listesi alınıyor...", "Loading models...");
+            Render();
+            var refresh = aiModels.Count > 0;
+            ai.Models(refresh).ContinueWith(t => Dispatcher.Invoke(() =>
+            {
+                var (models, at, warning) = t.Result;
+                aiModels = models;
+                aiNote = warning ?? (at is { } a ? L.T($"{models.Count} model · güncelleme {PanelRows.Age(DateTime.UtcNow - a)} önce", $"{models.Count} models · updated {PanelRows.Age(DateTime.UtcNow - a)} ago") : null);
+                Render();
+            }));
+        }, Theme.Accent));
+        tools.Children.Add(Theme.Text(L.T("  yalnız ücretsiz", "  free only"), 11, Theme.Secondary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+        tools.Children.Add(PanelWindow.Switch(aiFreeOnly, on => { aiFreeOnly = on; Render(); }));
+        into.Children.Add(tools);
+        if (aiModels.Count > 0)
+        {
+            into.Children.Add(EditBox(aiSearch, text => { aiSearch = text; Render(); }));
+            var matches = aiModels.Where(m => (!aiFreeOnly || m.Free)
+                    && (aiSearch.Length == 0 || m.Id.Contains(aiSearch, StringComparison.OrdinalIgnoreCase) || m.Name.Contains(aiSearch, StringComparison.OrdinalIgnoreCase)))
+                .OrderByDescending(m => m.Context).Take(8).ToList();
+            foreach (var m in matches)
+            {
+                var line = new DockPanel { LastChildFill = true };
+                var meta = Theme.Text($"{m.Context / 1000}K · {m.PriceText}", 10.5, Theme.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center);
+                DockPanel.SetDock(meta, Dock.Right);
+                line.Children.Add(meta);
+                line.Children.Add(Theme.Text(m.Name, 11.5, m.Id == chosen ? Theme.Accent : Theme.Primary).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
+                into.Children.Add(Row(line, () =>
+                {
+                    watcher.Settings = watcher.Settings with { AiModel = m.Id };
+                    try { watcher.Settings.Save(); } catch (Exception) { }
+                    Render();
+                }, chevron: false));
+            }
+            if (matches.Count == 0) into.Children.Add(Note(L.T("Eşleşen model yok.", "No matching model.")));
+        }
+        if (key != null && chosen != null)
+            into.Children.Add(Button(L.T("Test et", "Test"), () =>
+            {
+                aiNote = L.T("Deneniyor...", "Testing...");
+                Render();
+                ai.Explain(key, chosen, """{"agent":"Test","kind":"Agent","idle_minutes":45,"memory_mb":900,"processes":["node.exe x2"],"listening_ports":["5173 (Loopback)"],"tags":["Idle 45 min"]}""")
+                    .ContinueWith(t => Dispatcher.Invoke(() =>
+                    {
+                        var r = t.Result;
+                        aiNote = r.Ok
+                            ? L.T($"✓ Çalışıyor · {r.Seconds:0.0} sn · {r.TokensIn}/{r.TokensOut} token", $"✓ Works · {r.Seconds:0.0} s · {r.TokensIn}/{r.TokensOut} tokens")
+                                + (r.Cost is { } c ? $" · ${c:0.####}" : "") + (r.Truncated ? L.T(" · yanıt kesildi", " · cut off") : "")
+                            : "⚠ " + r.Text;
+                        Render();
+                    }));
+            }, Theme.Accent).With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(6, 2, 0, 0); }));
+        if (aiNote != null) into.Children.Add(Note(aiNote, Theme.Tertiary, 11));
+    }
+
     // MARK: temporary files
 
     enum TempStage { None, Scanning, List, Confirm, Running, Done }
@@ -825,6 +984,8 @@ public sealed class FlyoutWindow : CardWindow
             into.Children.Add(row);
         }
         if (outcome != null && page == Page.Details) into.Children.Add(Note(outcome, Theme.Tertiary, 11));
+
+        AiSection(into);
 
         into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
         into.Children.Add(Caps(L.T("Hakkında", "About")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));

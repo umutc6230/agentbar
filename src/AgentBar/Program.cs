@@ -65,6 +65,23 @@ public static class Program
             foreach (var a in Wsl.Scan()) w.WriteLine($"{a.Distro}  pid {a.Pid}  {a.Name}  {L.Bytes(a.RssBytes)}");
             return 0;
         }
+        if (args.Contains("--ai-models"))
+        {
+            // the public OpenRouter model list (no key, nothing of yours is sent)
+            var (models, at, warning) = new Ai().Models(refresh: true).GetAwaiter().GetResult();
+            var w = Out();
+            w.WriteLine(warning ?? $"{models.Count} models, {models.Count(m => m.Free)} free, fetched {at:u}");
+            foreach (var m in models.Where(m => m.Free).OrderByDescending(m => m.Context).Take(5)) w.WriteLine($"  {m.Id}  {m.Context / 1000}K");
+            return 0;
+        }
+        if (args.Length > 1 && args[0] == "--ai-test")
+        {
+            // one short live call with a fake summary; the key comes from the saved key or OPENROUTER_API_KEY
+            if (AiKey.ApiKey is not { } k) { Out().WriteLine("no key"); return 1; }
+            var r = new Ai().Explain(k, args[1], """{"agent":"Test","kind":"Agent","idle_minutes":45,"memory_mb":900,"processes":["node.exe x2"],"listening_ports":["5173 (Loopback)"],"tags":["Idle 45 min"]}""").GetAwaiter().GetResult();
+            Out().WriteLine($"ok={r.Ok} {r.Seconds:0.0}s tokens={r.TokensIn}/{r.TokensOut} cost={r.Cost} cut={r.Truncated}{Environment.NewLine}{r.Text}");
+            return r.Ok ? 0 : 1;
+        }
         if (args.Contains("--scan-temp"))
         {
             // read only: lists what the Temporary files card would offer, moves nothing

@@ -121,7 +121,7 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
   TermFlow (GroupByParent). Windsurf/Trae/Qoder/PearAI klasorleri bos (kaldirilmis). Test 138/138.
 - [x] FR-G01 guvenlik gozlemleri (test 146/146, kuruldu): oturum agacinda yukseltilmis (elevated) surec ve kodlanmis PowerShell
   (-enc/-EncodedCommand) -> ProcessView.Elevated/Encoded (bellekte, saklanmaz) -> Warn etiketleri. Test + kurulum.
-- [~] Son 4 madde (kullanici 2026-11-30 "bunlari ekle"):
+- [x] Son 4 madde (kullanici 2026-11-30 "bunlari ekle", test 156/156): WSL gercek Ubuntu ile dogrulandi (sonra durduruldu); Gemini+Codex hook (belgeyle dogrulandi; Codex /hooks trust ister; OpenCode yok); tum monitorler (tek monitorde DOGRULANMADI); AI aciklama (OpenRouter, DPAPI, canli: ernie-5.5-flash:free calisti; bazi :free modeller data_collection deny ile 404).
   - [ ] WSL gercek dogrulama: Ubuntu kisa sure baslatilir, icinde exec -a claude sleep ile test sureci, AgentBar
     --probe-wsl, sonra wsl --terminate Ubuntu (eski durumuna doner).
   - [ ] Olaylar: Gemini (~/.gemini/settings.json hooks: Notification ToolPermission, BeforeAgent, AfterAgent,
