@@ -161,7 +161,7 @@ public sealed class FlyoutWindow : CardWindow
         }
         col.Children.Add(new ScrollViewer
         {
-            Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false,
+            Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false,
             MaxHeight = SystemParameters.WorkArea.Height - 120,
         });
         return col;
@@ -601,7 +601,6 @@ public sealed class FlyoutWindow : CardWindow
 
     void AiSection(StackPanel into)
     {
-        into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
         into.Children.Add(Caps(L.T("AI açıklaması (isteğe bağlı)", "AI explanation (optional)")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));
         into.Children.Add(Note(L.T("OpenRouter ile bir oturumu açıklatır. Gönderilen yalnız ajan adı, durum, süreç adları, port numaraları ve etiketler; komut satırı, dosya yolu, proje adı gönderilmez. Veri toplamayan sağlayıcılar istenir. Anahtar bu bilgisayarda şifreli (DPAPI) saklanır.",
             "Explains a session through OpenRouter. Only the agent name, state, process names, port numbers and tags are sent; never command lines, paths or project names. Providers that keep data are excluded. The key is stored encrypted for this Windows user (DPAPI)."), Theme.Tertiary, 10.5));
@@ -859,8 +858,38 @@ public sealed class FlyoutWindow : CardWindow
         return box;
     }
 
+    enum DetailsTab { Activity, Settings, Hooks, Ai, About }
+    DetailsTab detailsTab;
+
+    /// Short tabs instead of one long page: every part is one click away, nothing hides below the screen edge.
+    void DetailsTabs(StackPanel into)
+    {
+        var bar = new WrapPanel { Margin = new Thickness(8, 2, 8, 6) };
+        foreach (var (tab, title) in new[]
+                 {
+                     (DetailsTab.Activity, L.T("Etkinlik", "Activity")), (DetailsTab.Settings, L.T("Ayarlar", "Settings")),
+                     (DetailsTab.Hooks, L.T("Hook'lar", "Hooks")), (DetailsTab.Ai, "AI"), (DetailsTab.About, L.T("Hakkında", "About")),
+                 })
+        {
+            var selected = tab == detailsTab;
+            var b = new Border
+            {
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 4, 2), Cursor = Cursors.Hand,
+                Background = selected ? Theme.Accent : Theme.Fg(0.07),
+                Child = Theme.Text(title, 11.5, selected ? Brushes.White : Theme.Primary, selected ? FontWeights.SemiBold : FontWeights.Normal),
+            };
+            System.Windows.Automation.AutomationProperties.SetName(b, title);
+            b.MouseLeftButtonUp += (_, _) => { detailsTab = tab; outcome = null; Render(); };
+            bar.Children.Add(b);
+        }
+        into.Children.Add(bar);
+    }
+
     void DetailsPage(StackPanel into)
     {
+        DetailsTabs(into);
+        if (detailsTab == DetailsTab.Activity)
+        {
         into.Children.Add(Caps(L.T("Etkinlik", "Activity")).With(t => t.Margin = new Thickness(12, 4, 12, 4)));
         var log = Audit.Read().Where(e => e.Result != "started").OrderByDescending(e => e.AtUtc).Take(12).ToList();
         if (log.Count == 0) into.Children.Add(Note(L.T("Henüz müdahale yok.", "No actions yet.")));
@@ -893,7 +922,9 @@ public sealed class FlyoutWindow : CardWindow
         into.Children.Add(acts);
         if (outcome != null && page == Page.Details) into.Children.Add(Note(outcome, Theme.Tertiary, 11));
 
-        into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
+        }
+        if (detailsTab == DetailsTab.Settings)
+        {
         into.Children.Add(Caps(L.T("Ayarlar", "Settings")).With(t => t.Margin = new Thickness(12, 2, 12, 4)));
         var notify = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 2, 12, 2) };
         notify.Children.Add(Theme.Text(L.T("Kalıntı bildirimleri", "Leftover notifications"), 11.5, Theme.Primary));
@@ -965,7 +996,9 @@ public sealed class FlyoutWindow : CardWindow
             "Sleep is blocked only while an agent works (uses CPU); the display may still turn off. Released when work stops or AgentBar quits."), Theme.Tertiary, 10.5));
         into.Children.Add(Note(L.T("Yalnız çalışan dağıtımlara bakar, kapalı olanı başlatmaz. Salt okunur.", "Only running distributions; never starts one. Read only."), Theme.Tertiary, 10.5));
 
-        into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
+        }
+        if (detailsTab == DetailsTab.Hooks)
+        {
         into.Children.Add(Caps(L.T("Ajan hook'ları", "Agent hooks")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));
         into.Children.Add(Note(L.T("Kurulursa ajan onay beklediğinde haber verir ve proje klasörünü gösterir. Ayar dosyası yedeklenir (.agentbar.bak), mevcut hook'ların korunur. Her araç çağrısında çalışmaz.",
             "Tells you when an agent waits for you and shows its project folder. The settings file is backed up (.agentbar.bak); your hooks stay. Never runs on every tool call."), Theme.Secondary, 11));
@@ -985,9 +1018,10 @@ public sealed class FlyoutWindow : CardWindow
         }
         if (outcome != null && page == Page.Details) into.Children.Add(Note(outcome, Theme.Tertiary, 11));
 
-        AiSection(into);
-
-        into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
+        }
+        if (detailsTab == DetailsTab.Ai) AiSection(into);
+        if (detailsTab == DetailsTab.About)
+        {
         into.Children.Add(Caps(L.T("Hakkında", "About")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));
         into.Children.Add(Note($"AgentBar {Program.Version} · Apache-2.0", Theme.Secondary, 11));
         into.Children.Add(Note(L.T("Ürün sahibi: Umut Çelik", "Product Owner: Umut Çelik"), Theme.Primary, 11.5));
@@ -997,5 +1031,6 @@ public sealed class FlyoutWindow : CardWindow
         into.Children.Add(links);
         into.Children.Add(Note(L.T("Ağa bağlanmaz, telemetri yok. Komut satırları, ortam değişkenleri ve kimlik bilgileri okunmaz/saklanmaz.",
             "No network, no telemetry. Command lines, environment variables and credentials are never stored."), Theme.Tertiary, 10.5));
+        }
     }
 }

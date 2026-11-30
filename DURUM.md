@@ -132,6 +132,7 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
   - [ ] AI aciklama: AiSettings (OpenRouter, anahtar DPAPI secrets.bin, /api/v1/key dogrula, /api/v1/models cache
     24 sa, ucretsiz filtresi, Test), oturum kartinda "AI ile acikla" (yalniz redakte ozet; komut satiri/yol yok,
     data_collection deny). Brain karari 2026-11-15-ai-ayarlari-standardi.md.
+- [x] 2026-11-30 kullanici AI ayarlarini goremedi: Ayrintilar karti ekrandan tasiyordu, kaydirma cubugu gizliydi. Sekmeler (Etkinlik/Ayarlar/Hook'lar/AI/Hakkinda) + gorunur kaydirma. Testler gercek audit.jsonl'e PING.EXE yaziyordu (paralel statik yol); [Collection("audit")], 12 test girdisi kullanicinin kaydindan silindi (yedek: audit.jsonl.before-test-cleanup). KURULUM NOTU: kopyalamadan once Stop-Process -Name AgentBar.
 - Calisan surec: kurulu AgentBar.exe acik; derlemeden once Stop-Process -Name AgentBar.
 
 ## Acik sorunlar

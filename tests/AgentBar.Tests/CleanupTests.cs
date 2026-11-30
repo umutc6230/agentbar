@@ -2,6 +2,7 @@ using System.Diagnostics;
 
 namespace AgentBar.Tests;
 
+[Collection("audit")]
 public class CleanupTests : IDisposable
 {
     readonly string root = Path.Combine(Path.GetTempPath(), "agentbar-cleanup-" + Guid.NewGuid().ToString("N"));

@@ -105,6 +105,8 @@ public class ResidueTests
 }
 
 /// Real processes: only ping.exe children this test starts itself.
+/// Shares the static Audit.Path with CleanupTests: never in parallel, or one class resets it to the real log while the other writes.
+[Collection("audit")]
 public class ActionsTests : IDisposable
 {
     readonly string auditDir = Path.Combine(Path.GetTempPath(), "agentbar-test-" + Guid.NewGuid().ToString("N"));
