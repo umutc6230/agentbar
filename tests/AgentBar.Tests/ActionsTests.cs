@@ -78,6 +78,16 @@ public class ResidueTests
     }
 
     [Fact]
+    public void ClaudeCodeSessionRootIsClosable()
+    {
+        // claude.exe is both Claude Code and (capitalised) the Claude desktop app: the name alone must not protect it
+        var scan = Scan([Term, Claude, Cmd], S("c", AgentKind.Agent, Claude, Cmd));
+        Assert.Null(Guard.Blocked(Claude, new ProcDetail("x", null, false), scan, "c"));
+        Assert.False(Guard.AlwaysProtected(Claude with { Image = "Claude.exe" }));
+        Assert.False(Guard.AlwaysProtected(Claude with { Image = "codex.exe" }));
+    }
+
+    [Fact]
     public void AServiceClosesOnlyWhenChosenOnPurpose()
     {
         var ollama = P(40, 10, 400, "ollama.exe");

@@ -513,27 +513,30 @@ public sealed class FlyoutWindow : CardWindow
         Task.Run(() =>
         {
             int ok = 0, failed = 0, skipped = 0;
+            var why = new List<string>();
             foreach (var s in chosen)
             {
                 var fresh = watcher.ScanBlocking();
                 // still there and still quiet? it may have woken up or exited since the list was drawn
                 var now = fresh.Sessions.FirstOrDefault(x => x.Key == s.Key);
                 var root = now == null ? null : fresh.All.FirstOrDefault(p => p.Id == now.Processes[0].Id);
-                if (now == null || root == null || now.Cpu > 2) { skipped++; continue; }
+                if (now == null || root == null) { skipped++; why.Add(L.T("kapanmış", "already exited")); continue; }
+                if (now.Cpu > 2) { skipped++; why.Add(L.T("yeniden çalışıyor", "working again")); continue; }
                 var plan = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle)", s.Key, fresh, DateTime.UtcNow, protect);
-                if (plan.Blocked != null) { skipped++; continue; }
+                if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); continue; }
                 var (r, _) = Actions.Execute(plan, false, watcher.ScanBlocking);
                 if (r == ActionResult.NeedsForce)
                     (r, _) = Actions.Execute(plan with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking);
-                if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++; else failed++;
+                if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++; else { failed++; why.Add(r.ToString()); }
             }
-            return (ok, failed, skipped);
+            return (ok, failed, skipped, why);
         }).ContinueWith(t => Dispatcher.Invoke(() =>
         {
-            var (ok, failed, skipped) = t.IsFaulted ? (0, chosen.Count, 0) : t.Result;
+            var (ok, failed, skipped, why) = t.IsFaulted ? (0, chosen.Count, 0, [t.Exception?.GetBaseException().Message ?? ""]) : t.Result;
             bulkOutcome = L.T(
-                $"✓ {ok} kapandı" + (failed > 0 ? $" · ⚠ {failed} kapanmadı" : "") + (skipped > 0 ? $" · {skipped} atlandı (uyandı, kapandı ya da korumalı)" : ""),
-                $"✓ {ok} closed" + (failed > 0 ? $" · ⚠ {failed} failed" : "") + (skipped > 0 ? $" · {skipped} skipped (woke up, exited or protected)" : ""));
+                $"✓ {ok} kapandı" + (failed > 0 ? $" · ⚠ {failed} kapanmadı" : "") + (skipped > 0 ? $" · {skipped} atlandı" : ""),
+                $"✓ {ok} closed" + (failed > 0 ? $" · ⚠ {failed} failed" : "") + (skipped > 0 ? $" · {skipped} skipped" : ""))
+                + (why.Count > 0 ? "\n" + string.Join("\n", why.GroupBy(w => w).Select(g => $"{g.Count()} × {g.Key}")) : "");
             bulk = Bulk.Done;
             bulkSkip.Clear();
             watcher.ScanNow();

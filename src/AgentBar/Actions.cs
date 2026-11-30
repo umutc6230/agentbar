@@ -19,7 +19,9 @@ public static class Guard
     static readonly HashSet<string> SharedTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "ollama.exe", "ollama app.exe", "Code.exe", "Cursor.exe", "Docker Desktop.exe", "com.docker.backend.exe",
-        "ssh-agent.exe", "Claude.exe", "ChatGPT.exe",
+        // not "Claude.exe" / "ChatGPT.exe": the same names are Claude Code's and Codex's own binaries. The desktop
+        // apps are never inside an agent's tree (they are its parents), so they are never a target anyway.
+        "ssh-agent.exe",
     };
 
     /// Never a target: OS and shell processes, shared tools, ourselves, other users' sessions.

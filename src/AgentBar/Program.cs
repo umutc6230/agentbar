@@ -24,6 +24,7 @@ public static class Program
 
           AgentBar.exe             start the taskbar strip (one instance per user)
           AgentBar.exe --probe     scan once and print agent sessions, processes, memory and ports as JSON
+          AgentBar.exe --install-hook / --uninstall-hook   add or remove the Claude Code hook (settings.json is backed up)
           AgentBar.exe --hook      Claude Code hook receiver (installed from the panel; reads the hook JSON on stdin)
           AgentBar.exe --version
           AgentBar.exe --help
@@ -38,6 +39,11 @@ public static class Program
     {
         if (args.Length > 0 && args[0] == "--ctrl-c") return Actions.CtrlCHelper(args);
         if (args.Length > 0 && args[0] == "--hook") return Hooks.Receive(Console.In);
+        if (args.Contains("--install-hook") || args.Contains("--uninstall-hook"))
+        {
+            Out().WriteLine(args.Contains("--install-hook") ? HookInstaller.Install(Environment.ProcessPath ?? "AgentBar.exe") : HookInstaller.Uninstall());
+            return 0;
+        }
         if (args.Contains("--probe"))
         {
             Out().WriteLine(ToJson(Scanner.Run()));
