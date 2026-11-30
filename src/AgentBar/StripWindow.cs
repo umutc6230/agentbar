@@ -1,0 +1,249 @@
+// limitbar-win eec98df src/LimitBar/StripWindow.cs'ten uyarlandi (MIT, THIRD_PARTY_NOTICES.md)
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace AgentBar;
+
+/// The strip on the taskbar, just left of the notification area (or of LimitBar's strip): one mark per running
+/// agent, its session count, and the agents' memory. Never activated. The hover panel comes in AB-010.
+public sealed class StripWindow : System.Windows.Window
+{
+    readonly Watcher watcher;
+    readonly Border item;
+    readonly DispatcherTimer keepOnTop;
+    Native.RECT lastTaskbar, lastNeighbour;
+
+    public StripWindow(Watcher watcher)
+    {
+        this.watcher = watcher;
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Topmost = true;
+        ResizeMode = ResizeMode.NoResize;
+        Title = "AgentBar";
+        item = new Border
+        {
+            // nearly transparent, so the whole strip takes the hover and the click
+            Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(7, 0, 7, 0), VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        Content = item;
+        keepOnTop = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Position(), Dispatcher);
+        item.ContextMenu = Menu();
+
+        SourceInitialized += (_, _) => { Native.MakeToolWindow(this); Render(); keepOnTop.Start(); };
+        watcher.Changed += Render;
+        SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { Theme.Reload(); Render(); });
+    }
+
+    void Render()
+    {
+        var model = StripModel.From(watcher.Last, watcher.Error != null);
+        System.Windows.Automation.AutomationProperties.SetName(item, model.Describe());
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+        if (model.Agents.Count == 0)
+        {
+            row.Children.Add(Marks.Image("agentbar", "AgentBar", 14, Theme.Tertiary));
+        }
+        else if (model.TooMany)
+        {
+            row.Children.Add(Theme.Text(L.T($"{model.Agents.Count} ajan", $"{model.Agents.Count} agents"), 12, Theme.Primary)
+                .With(t => t.VerticalAlignment = VerticalAlignment.Center));
+        }
+        else
+        {
+            for (var i = 0; i < model.Agents.Count; i++)
+            {
+                var a = model.Agents[i];
+                var cell = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Margin = new Thickness(i > 0 ? 7 : 0, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                cell.Children.Add(Marks.Image(a.Agent, a.Name, 13, Theme.Primary));
+                if (a.Sessions > 1)
+                    cell.Children.Add(Theme.Text(a.Sessions.ToString(), 9, Theme.Secondary, FontWeights.SemiBold)
+                        .With(t => { t.Margin = new Thickness(1.5, 0, 0, 6); t.VerticalAlignment = VerticalAlignment.Center; }));
+                row.Children.Add(cell);
+            }
+        }
+
+        if (watcher.Last != null)
+        {
+            var ram = Theme.Text("", 12.5,
+                model.Level switch { MemoryLevel.Critical => Theme.Hot, MemoryLevel.Low => Theme.Warn, _ => Theme.Primary },
+                model.Level == MemoryLevel.Ok ? FontWeights.Normal : FontWeights.SemiBold);
+            ram.Inlines.Add(new Run(L.Bytes(model.AgentBytes)));
+            if (model.Degraded)
+                ram.Inlines.Add(new Run("!") { FontSize = 8.5, FontWeight = FontWeights.Black, BaselineAlignment = BaselineAlignment.Superscript });
+            ram.Margin = new Thickness(9, 0, 0, 0);
+            ram.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(ram);
+        }
+        item.Child = row;
+        Position(force: true);
+    }
+
+    /// Sits on the taskbar just left of the notification area, or of LimitBar's strip when it runs; re-asserted
+    /// every 250 ms because clicking the taskbar raises it above every other topmost window. Hidden while a
+    /// full-screen app is in front.
+    void Position(bool force = false)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        if (Native.FullScreenAppInFront())
+        {
+            if (IsVisible) Hide();
+            return;
+        }
+        if (!IsVisible) Show();
+        var tb = Native.Taskbar(out var notify);
+        var neighbour = Native.LimitBarStrip(tb) ?? notify;
+        if (!force && tb.Equals(lastTaskbar) && neighbour.Equals(lastNeighbour) && Native.IsTopmostAbove(hwnd))
+            return;
+        lastTaskbar = tb;
+        lastNeighbour = neighbour;
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        item.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var wDip = Math.Ceiling(item.DesiredSize.Width);
+        var horizontal = tb.Width >= tb.Height;
+        // shortcut: a vertical taskbar gets a fixed 28-pt-high strip above the tray (or LimitBar's strip).
+        var hPx = horizontal ? tb.Height : (int)(28 * scale);
+        var wPx = (int)Math.Ceiling(wDip * scale);
+        var x = horizontal ? neighbour.Left - wPx - (int)(4 * scale) : tb.Left + (tb.Width - wPx) / 2;
+        var y = horizontal ? tb.Top : neighbour.Top - hPx;
+        Width = wDip;
+        Height = hPx / scale;
+        Native.SetTopmost(hwnd, x, y, wPx, hPx);
+    }
+
+    /// Right-click: version, who made it, quit. Settings and details come with the panel (M1).
+    ContextMenu Menu()
+    {
+        var m = new ContextMenu();
+        MenuItem Item(string header, Action? a = null)
+        {
+            var i = new MenuItem { Header = header, IsEnabled = a != null };
+            if (a != null) i.Click += (_, _) => a();
+            m.Items.Add(i);
+            return i;
+        }
+        Item($"AgentBar {Program.Version}");
+        Item(L.T("Ürün sahibi: Umut Çelik", "Product Owner: Umut Çelik"));
+        Item("X: @umutc6230", () => Theme.Open("https://x.com/umutc6230"));
+        Item("GitHub: umutc6230", () => Theme.Open("https://github.com/umutc6230"));
+        m.Items.Add(new Separator());
+        Item(L.T("Şimdi tara", "Scan now"), watcher.ScanNow);
+        Item(L.T("AgentBar'dan çık", "Quit AgentBar"), () => Application.Current.Shutdown());
+        item.ContextMenuOpening += (_, _) =>
+        {
+            m.PlacementTarget = item;
+            var r = Native.Rect(new WindowInteropHelper(this).Handle);
+            var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            m.Placement = r.Top / scale < SystemParameters.WorkArea.Top + SystemParameters.WorkArea.Height / 2
+                ? System.Windows.Controls.Primitives.PlacementMode.Bottom
+                : System.Windows.Controls.Primitives.PlacementMode.Top;
+        };
+        return m;
+    }
+}
+
+static class Native
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+        public readonly int Width => Right - Left;
+        public readonly int Height => Bottom - Top;
+    }
+
+    delegate bool EnumWindowsProc(IntPtr h, IntPtr lParam);
+
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string? cls, string? title);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? cls, string? title);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32")] static extern int GetSystemMetrics(int i);
+    [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+    [DllImport("user32", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
+
+    const int GWL_EXSTYLE = -20;
+    const long WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
+    static readonly IntPtr HWND_TOPMOST = new(-1);
+    const uint SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
+
+    /// Hidden from Alt+Tab, never activated by a click.
+    public static void MakeToolWindow(System.Windows.Window w)
+    {
+        var h = new WindowInteropHelper(w).Handle;
+        var ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+        SetWindowLongPtr(h, GWL_EXSTYLE, new IntPtr(ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE));
+    }
+
+    public static RECT Rect(IntPtr h) { GetWindowRect(h, out var r); return r; }
+
+    /// The primary taskbar and its notification area (falls back to the bottom-right of the screen).
+    public static RECT Taskbar(out RECT notify)
+    {
+        var tray = FindWindow("Shell_TrayWnd", null);
+        if (tray == IntPtr.Zero || !GetWindowRect(tray, out var tb))
+        {
+            int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+            tb = new RECT { Left = 0, Top = h - 48, Right = w, Bottom = h };
+        }
+        var n = tray == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(tray, IntPtr.Zero, "TrayNotifyWnd", null);
+        if (n == IntPtr.Zero || !GetWindowRect(n, out notify))
+            notify = tb with { Left = tb.Right - 200, Top = tb.Bottom - 48 };
+        return tb;
+    }
+
+    /// LimitBar's strip, if it runs: a visible top-level window titled "LimitBar" that lies inside the taskbar
+    /// band (its hover panel has the same title but opens outside the band).
+    public static RECT? LimitBarStrip(RECT tb)
+    {
+        for (var h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, null, "LimitBar"); h != IntPtr.Zero;
+             h = FindWindowEx(IntPtr.Zero, h, null, "LimitBar"))
+        {
+            if (!IsWindowVisible(h) || !GetWindowRect(h, out var r) || r.Width <= 0) continue;
+            if (r.Top >= tb.Top && r.Bottom <= tb.Bottom && r.Left >= tb.Left && r.Right <= tb.Right) return r;
+        }
+        return null;
+    }
+
+    public static void SetTopmost(IntPtr h, int x, int y, int w, int hgt) =>
+        SetWindowPos(h, HWND_TOPMOST, x, y, w, hgt, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+    /// True when nothing topmost and visible sits above `h` (the taskbar raises itself when clicked).
+    public static bool IsTopmostAbove(IntPtr h)
+    {
+        var tray = FindWindow("Shell_TrayWnd", null);
+        for (var w = GetWindow(h, 3 /* GW_HWNDPREV */); w != IntPtr.Zero; w = GetWindow(w, 3))
+            if (w == tray) return false;
+        return true;
+    }
+
+    public static bool FullScreenAppInFront()
+    {
+        var fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero || !IsWindowVisible(fg) || !GetWindowRect(fg, out var r)) return false;
+        var cls = new System.Text.StringBuilder(64);
+        GetClassName(fg, cls, cls.Capacity);
+        if (cls.ToString() is "WorkerW" or "Progman" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return false;
+        return r.Left <= 0 && r.Top <= 0 && r.Right >= GetSystemMetrics(0) && r.Bottom >= GetSystemMetrics(1);
+    }
+}

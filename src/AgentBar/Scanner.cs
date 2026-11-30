@@ -49,10 +49,11 @@ public sealed record SessionView(
     IReadOnlyList<ProcessView> Processes, IReadOnlyList<PortView> Ports);
 
 /// <param name="Cpu">Whole machine, 0-100; null without a second sample.</param>
-/// <param name="AgentPrivateBytes">All sessions, each process counted once.</param>
+/// <param name="AgentPrivateBytes">Agent sessions (not services), each process counted once.</param>
+/// <param name="ServicePrivateBytes">Shared services such as Ollama, each process counted once.</param>
 public sealed record SystemView(
     long TotalPhysical, long AvailablePhysical, long CommitUsed, long CommitLimit, double? Cpu,
-    long AgentPrivateBytes, CapacityEstimate Capacity);
+    long AgentPrivateBytes, long ServicePrivateBytes, CapacityEstimate Capacity);
 
 public sealed record ScanResult(DateTime AtUtc, double ElapsedMs, int ProcessCount, SystemView System, IReadOnlyList<SessionView> Sessions);
 
@@ -60,12 +61,17 @@ public sealed record ScanResult(DateTime AtUtc, double ElapsedMs, int ProcessCou
 /// this method: it is used for matching and dropped.
 public static class Scanner
 {
-    public static ScanResult Run(IReadOnlyList<Signature>? signatures = null, int cpuIntervalMs = 1000)
+    /// <param name="cpu">A sampler kept between scans (the strip): CPU comes from the previous scan, no wait.
+    /// Without one (--probe) the scan samples twice, <paramref name="cpuIntervalMs"/> apart.</param>
+    public static ScanResult Run(IReadOnlyList<Signature>? signatures = null, int cpuIntervalMs = 1000, CpuSampler? cpu = null)
     {
         var started = DateTime.UtcNow;
-        var cpu = new CpuSampler();
-        cpu.Sample(Processes.Snapshot(), DateTime.UtcNow.Ticks);
-        Thread.Sleep(cpuIntervalMs);
+        if (cpu == null)
+        {
+            cpu = new CpuSampler();
+            cpu.Sample(Processes.Snapshot(), DateTime.UtcNow.Ticks);
+            Thread.Sleep(cpuIntervalMs);
+        }
         var snap = Processes.Snapshot();
         var load = cpu.Sample(snap, DateTime.UtcNow.Ticks);
         var tree = new ProcTree(snap);
@@ -107,10 +113,21 @@ public static class Scanner
                     .OrderBy(v => v.Port)]);
         }).OrderByDescending(s => s.PrivateBytes).ToList();
 
+        // a process shared by an agent and a service counts as the agent's
+        long Distinct(AgentKind kind, ISet<ProcId>? skip = null) => groups
+            .Where(g => g.Match.Signature.Kind == kind)
+            .SelectMany(g => assignment.BySession.GetValueOrDefault(g.Key) ?? [])
+            .DistinctBy(p => p.Id)
+            .Where(p => skip?.Contains(p.Id) != true)
+            .Sum(p => p.PrivateBytes);
+        var agentIds = groups.Where(g => g.Match.Signature.Kind == AgentKind.Agent)
+            .SelectMany(g => assignment.BySession.GetValueOrDefault(g.Key) ?? []).Select(p => p.Id).ToHashSet();
+
         var mem = SystemMemory.Read();
         // shortcut: no session peak history yet, so capacity stays "not enough samples" until state.json (M1)
         var system = new SystemView(mem.TotalPhysical, mem.AvailablePhysical, mem.CommitUsed, mem.CommitLimit,
-            load.System is { } s ? Math.Round(s, 1) : null, assignment.TotalPrivateBytes, Capacity.Estimate(mem, []));
+            load.System is { } s ? Math.Round(s, 1) : null, Distinct(AgentKind.Agent), Distinct(AgentKind.Service, agentIds),
+            Capacity.Estimate(mem, []));
         return new ScanResult(started, Math.Round((DateTime.UtcNow - started).TotalMilliseconds), snap.Count, system, sessions);
     }
 

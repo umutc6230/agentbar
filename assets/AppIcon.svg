@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- AgentBar: a process tree whose root keeps one child and has lost the other (the leftover, amber) -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232A3B"/>
+      <stop offset="1" stop-color="#121620"/>
+    </linearGradient>
+  </defs>
+  <rect x="56" y="56" width="912" height="912" rx="208" fill="url(#plate)"/>
+  <rect x="58" y="58" width="908" height="908" rx="206" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="4"/>
+  <!-- edges: root to child (elbow), root to leftover (broken) -->
+  <path d="M320 320 V704 H704" fill="none" stroke="#8C96AD" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M440 320 H476" fill="none" stroke="#8C96AD" stroke-width="72" stroke-linecap="round"/>
+  <!-- nodes -->
+  <circle cx="320" cy="320" r="124" fill="#2DD4BF"/>
+  <circle cx="704" cy="704" r="124" fill="#2DD4BF"/>
+  <circle cx="704" cy="320" r="124" fill="#FF9F0A"/>
+</svg>

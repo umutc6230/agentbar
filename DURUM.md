@@ -62,17 +62,26 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   Program --probe JSON (komut satiri yok, ev dizini ~). Testler ScannerTests.cs: testhost imzasiyla
   entegrasyon (ping cocugu + loopback dinleyici oturumda), gruplama, JSON'da arguman yok. Dogrulama: dotnet test
   + gercek `AgentBar.exe --probe`.
-- [ ] M1 salt okunur serit (AB-009..AB-010)
+- [x] AB-009 serit (test 87/87; MSIX disinda calisti, koyu gorev cubugunda ekran goruntusuyle dogrulandi):
+  assets/AppIcon.svg + AgentBar.ico (surec agaci: kok + cocuk teal, kopuk bagli kalinti turuncu), Ui.cs,
+  StripModel.cs (servisler seritte yok), StripWindow.cs (LimitBar seridi varsa onun soluna), Watcher.cs
+  (5 sn, ScanNow), Program: argumansiz tek ornek + serit. DOGRULANMADI: acik tema, dikey gorev cubugu,
+  LimitBar yan yana (LimitBar kapaliydi), "ajan yok" durumu.
+- [ ] M1 panel (AB-010)
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
+M0 (AB-001..008) bitti; M1'den AB-009 serit bitti. Ekran yakalama betigi scratchpad'de (strip-shot.ps1:
+yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows kullan).
 
 ## Siradaki adim
-- M1 AB-009: serit. limitbar-win eec98df StripWindow.cs + Ui.cs (Theme, Marks, Track) kopyala-uyarla, dosya
-  basina kaynak notu; tek ornek mutex; Scanner'i arka planda 5 sn'de bir calistir; seritte ajan isaretleri +
-  oturum sayisi + RAM. Once app-icon-design skill'i ile ikon. Her gorsel adimda ekran goruntusu (yatay/dikey
-  gorev cubugu, acik/koyu). GUI denemesi MSIX disinda (Invoke-CimMethod Win32_Process).
+- AB-010 panel: limitbar-win PanelWindow.cs (328 px kart, yerlesim) + StripWindow hover/tikla/disari-tikla
+  (Track, ClearClicks, MousePressed) kopyala-uyarla. Bolumler: sistem (RAM/CPU/commit Track), oturumlar (satir
+  ici agac), servisler, portlar, alt satir (girişte baslat, cikis). Panel acikken Watcher.Interval 2 sn.
+  Acik temayi ve "ajan yok" durumunu da ekran goruntusuyle dogrula.
+- Calisan surec: AgentBar.exe (src\AgentBar\bin\Release\...) MSIX disinda acik birakildi; derlemeden once
+  `Stop-Process -Name AgentBar`.
 
 ## Acik sorunlar
 - GitHub Actions calismiyor: hesap odemesi/harcama limiti (job hic baslamiyor). Kullanici Billing'den duzeltecek.

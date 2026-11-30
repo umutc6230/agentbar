@@ -22,11 +22,12 @@ public static class Program
     internal static string Help => $"""
         AgentBar {Version} - what your AI coding agents leave running, on the Windows taskbar.
 
+          AgentBar.exe             start the taskbar strip (one instance per user)
           AgentBar.exe --probe     scan once and print agent sessions, processes, memory and ports as JSON
           AgentBar.exe --version
           AgentBar.exe --help
 
-        --probe never prints command lines. The taskbar strip is not built yet (PRD.md, milestone M1).
+        --probe never prints command lines.
 
         {About}
         """;
@@ -44,9 +45,22 @@ public static class Program
             Out().WriteLine($"AgentBar {Version}\n{About}");
             return 0;
         }
-        // shortcut: until the strip exists (M1) every start just prints the help
-        Out().WriteLine(Help);
-        return 0;
+        if (args.Contains("--help") || args.Contains("-h"))
+        {
+            Out().WriteLine(Help);
+            return 0;
+        }
+
+        using var single = new Mutex(true, @"Local\agentbar", out var first);
+        if (!first) return 0;
+        Theme.Reload();
+        var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+        var watcher = new Watcher();
+        new StripWindow(watcher).Show();
+        watcher.Start();
+        var code = app.Run();
+        watcher.Stop();
+        return code;
     }
 
     internal static string ToJson(ScanResult scan) => JsonSerializer.Serialize(scan, new JsonSerializerOptions

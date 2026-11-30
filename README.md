@@ -19,7 +19,7 @@ src\AgentBar\bin\Release\net8.0-windows\AgentBar.exe --probe | more
 
 | Field | Meaning |
 |---|---|
-| `system` | Physical RAM and commit (bytes), machine CPU % (100 = all cores), `agentPrivateBytes` (all sessions, each process once), `capacity` (null until enough session history) |
+| `system` | Physical RAM and commit (bytes), machine CPU % (100 = all cores), `agentPrivateBytes` (agent sessions, each process once), `servicePrivateBytes` (shared services such as Ollama), `capacity` (null until enough session history) |
 | `sessions[]` | One per agent session: `agent` (`claude-code`, `codex`, `opencode`, `gemini`, ...), `kind` (`agent` or `service` such as Ollama), `imageOnly` (matched by file name only: weak evidence), `rootPid`, `path` (home shown as `~`), `cpu`, `privateBytes` |
 | `sessions[].processes[]` | Root first, then everything it started: `pid`, `parentPid`, `image`, `cpu`, `privateBytes`, `shared` (also used by another session) |
 | `sessions[].ports[]` | Listening TCP and bound UDP ports of those processes, with `class`: `loopback`, `any` (all interfaces) or `lan` |
