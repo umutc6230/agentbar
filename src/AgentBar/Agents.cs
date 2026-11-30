@@ -1,0 +1,87 @@
+namespace AgentBar;
+
+/// Agent: a coding agent session. Service: shared infrastructure (a model server, an agent server) that is
+/// shown but never treated as a leftover of one session.
+public enum AgentKind { Agent, Service }
+
+/// How an agent is recognised. A process matches when its image name is listed, its path contains one of
+/// <see cref="PathHas"/> (if any), its command line contains one of <see cref="CmdHas"/> (if any) and none of
+/// <see cref="CmdNot"/>. Markers are lower case with backslashes.
+public sealed record Signature(
+    string Id, string Name, AgentKind Kind, string[] Images,
+    string[]? PathHas = null, string[]? CmdHas = null, string[]? CmdNot = null);
+
+/// <param name="ImageOnly">Only the image name matched (path and command line unknown or not required):
+/// weak evidence, shown as such.</param>
+public sealed record AgentMatch(Signature Signature, bool ImageOnly);
+
+public static class Agents
+{
+    // Collected from real installs on Windows 11, 2026-11-30. First match wins: services before agents.
+    public static readonly IReadOnlyList<Signature> Builtin =
+    [
+        new("ollama", "Ollama", AgentKind.Service, ["ollama.exe", "ollama app.exe"]),
+        new("opencode-server", "OpenCode server", AgentKind.Service, ["opencode.exe"], CmdHas: [" serve"]),
+
+        // npm (bin\claude.exe), native installer (~\.local\bin) and the copy the Claude desktop app runs.
+        // The desktop app itself is also claude.exe, under WindowsApps: not an agent.
+        new("claude-code", "Claude Code", AgentKind.Agent, ["claude.exe"],
+            PathHas: [@"\@anthropic-ai\claude-code\", @"\.local\bin\claude.exe", @"\appdata\roaming\claude\claude-code\"]),
+        new("claude-code", "Claude Code", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@anthropic-ai\claude-code\cli.js"]),
+
+        // npm: node codex.js starts vendor\...\codex.exe; desktop app: codex.exe app-server under WindowsApps
+        new("codex", "Codex", AgentKind.Agent, ["codex.exe"], PathHas: [@"\@openai\codex", @"\openai.codex_"]),
+        new("codex", "Codex", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@openai\codex\bin\codex.js"]),
+
+        new("opencode", "OpenCode", AgentKind.Agent, ["opencode.exe"]),
+        new("gemini", "Gemini CLI", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@google\gemini-cli\"]),
+        new("agy", "Antigravity", AgentKind.Agent, ["agy.exe"]),
+        new("grok", "Grok Build", AgentKind.Agent, ["grok.exe"], PathHas: [@"\.grok\bin\"]),
+    ];
+
+    static readonly HashSet<string> Images =
+        Builtin.SelectMany(s => s.Images).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// Worth opening a handle for: only these get a path and command line read.
+    public static bool IsCandidate(ProcInfo p) => Images.Contains(p.Image);
+
+    public static AgentMatch? Match(ProcInfo p, ProcDetail? d, IReadOnlyList<Signature>? signatures = null)
+    {
+        var path = Norm(d?.Path);
+        var cmd = Norm(d?.CommandLine);
+        foreach (var s in signatures ?? Builtin)
+        {
+            if (!s.Images.Contains(p.Image, StringComparer.OrdinalIgnoreCase)) continue;
+            if (s.PathHas is { Length: > 0 } ph && (path == null || !ph.Any(path.Contains))) continue;
+            if (s.CmdHas is { Length: > 0 } ch && (cmd == null || !ch.Any(cmd.Contains))) continue;
+            if (s.CmdNot is { Length: > 0 } cn && cmd != null && cn.Any(cmd.Contains)) continue;
+            var imageOnly = s.PathHas is not { Length: > 0 } && s.CmdHas is not { Length: > 0 };
+            return new AgentMatch(s, imageOnly);
+        }
+        return null;
+    }
+
+    /// One session per root: a matched process whose ancestor matched the same agent belongs to that
+    /// ancestor's session (npm codex.js starting codex.exe). A different agent nested inside starts its own.
+    public static List<(ProcInfo Proc, AgentMatch Match)> Roots(ProcTree tree, IReadOnlyDictionary<ProcId, AgentMatch> matches)
+    {
+        var roots = new List<(ProcInfo, AgentMatch)>();
+        foreach (var (id, m) in matches)
+        {
+            if (tree.Get(id) is not { } p) continue;
+            var nested = false;
+            for (var (up, depth) = (tree.Parent(p), 0); up != null && depth < 64; up = tree.Parent(up), depth++)
+            {
+                if (matches.TryGetValue(up.Id, out var am) && am.Signature.Id == m.Signature.Id)
+                {
+                    nested = true;
+                    break;
+                }
+            }
+            if (!nested) roots.Add((p, m));
+        }
+        return roots;
+    }
+
+    static string? Norm(string? s) => s?.Replace('/', '\\').ToLowerInvariant();
+}

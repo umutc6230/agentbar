@@ -494,18 +494,19 @@ Aşağıdaki imzalar **geliştirme hedefidir**. Her biri gerçek kurulumdan alı
 **MVP uyumluluk kapısı:** Claude Code, Codex CLI, OpenCode için en az bir güncel sürümde fixture + elle test;
 Ollama için paylaşılan servis senaryosu.
 
-Adaptör sözleşmesi (C#):
+Adaptör sözleşmesi (C#, AB-005'te veri tabanlı yapıldı; `src/AgentBar/Agents.cs`):
 
 ```csharp
-public interface IAgentAdapter
-{
-    string Id { get; }                       // "claude-code"
-    AdapterCaps Caps { get; }                // Discovery | Hook | GracefulStop | Project
-    Evidence? Match(ProcInfo p, CmdLine? c); // kanıt ya da null; süreç kapatma yetkisi yok
-}
+public sealed record Signature(
+    string Id, string Name, AgentKind Kind, string[] Images,   // AgentKind: Agent | Service
+    string[]? PathHas = null, string[]? CmdHas = null, string[]? CmdNot = null);
+
+AgentMatch? Agents.Match(ProcInfo p, ProcDetail? d);   // ilk eşleşen imza; ImageOnly = zayıf kanıt
 ```
 
-Adaptör süreç kapatamaz; yalnız kanıt üretir. Desteklenmeyen yetenek için arayüz kontrolü gizlenir.
+Yerleşik imzalar ve kullanıcı kuralları (FR-D05) aynı `Signature` kaydıdır; ayrı sınıf yazılmaz. İmza süreç
+kapatamaz, yalnız kanıt üretir. Hook, nazik kapatma gibi yetenekler (P1) imzaya alan olarak eklenecek.
+Aynı ajanın iç içe süreçleri (npm `codex.js` → `codex.exe`) tek oturumdur; farklı ajan iç içe ise ayrı oturum.
 
 ## 9. Mimari
 

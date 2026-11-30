@@ -40,18 +40,25 @@ kalip: serit + 328 px hover paneli. Stack: C# .NET 8 WPF (onerilen). Ayrinti: PR
   ayri; iki oturumdaki surec Shared; toplam RAM tekil). Testler tests/AgentBar.Tests/OwnershipTests.cs:
   agac, pid-reuse yetim, ic ice kok (claude > codex), shared-mcp, tek sayim, gercek ping cocugu.
   Dogrulama: `dotnet test -c Release`.
-- [ ] M0 toplayici (AB-005..AB-008)
+- [x] AB-005 adaptorler (test 51/51; gercek sistemde 7 Claude Code, Ollama tek kok, OpenCode servis, Codex;
+  Claude masaustu ve MCP'ler ajan sayilmadi): src/AgentBar/Agents.cs (veri tabanli `Signature` listesi: imaj + yol/komut satiri
+  isareti + haric tutma; `Agents.IsCandidate`, `Agents.Match`, `Agents.Roots` ayni adaptorun ic ice
+  sureclerini tek oturum sayar). Imzalar bu makineden (2026-11-30): Claude Code npm + masaustu gomulu,
+  Codex npm + masaustu app-server, OpenCode serve (servis), Ollama (servis), Gemini npm, agy, grok.
+  Testler tests/AgentBar.Tests/AgentsTests.cs (kullanici adi anonim fixture'lar). Dogrulama: dotnet test.
+- [ ] M0 toplayici (AB-006..AB-008)
 
 ## Son oturum (2026-11-30)
 PRD yazildi. Kaynak: Desktop taslagi + limitbar-win kodu (StripWindow, PanelWindow, Ui, Spawn, Store).
 Proje kuruldu: AGENTS.md + CLAUDE.md (gitignore'da), README, LICENSE (Apache-2.0), .gitignore (LimitBar'dan).
 
 ## Siradaki adim
-- AB-005: adaptorler (Claude Code, Codex, OpenCode, Ollama; `IAgentAdapter.Match(ProcInfo, ProcDetail)`).
-  Once bu makinedeki gercek kurulumlardan imza topla (yol + maskelenmis komut satiri), fixture'a yaz; sonra
-  negatif test: siradan node/python ajan sayilmaz (PRD 8, AC-02). Ollama paylasilan servis.
+- AB-006: CPU/RAM ornekleme (iki ornek arasi CPU zamani / gecen sure x cekirdek, ilk ornek tire), sistem
+  bellegi (GlobalMemoryStatusEx, GetPerformanceInfo commit), kapasite formulu (PRD 7.4, AC-11).
 
 ## Acik sorunlar
+- Codex masaustu uygulamasi iki kok gorunuyor (codex.exe app-server + exec-server, ikisi de ChatGPT.exe
+  altinda). Oturum gruplamasinda (AB-008 civari) ayni ebeveyn uygulamanin codex.exe'leri tek oturum yapilmali.
 - GitHub Actions calismiyor: hesap odemesi/harcama limiti (job hic baslamiyor). Kullanici Billing'den duzeltecek.
 
 ## Dokunulmayacak kararlar
