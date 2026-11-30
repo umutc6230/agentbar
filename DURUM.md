@@ -150,3 +150,5 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
 [x] 2026-11-30 Codex, main: arayuz ve davranis incelemesi. Release 156/156. Son oturum: panel ve yan kartlar canli orneklendi, tum sayfa yollari koddan kontrol edildi. Siradaki adim: toplu onay hedeflerini sabitle, form ve kaydirma durumunu koru, sekme gecisinde panel konumunu sabitle.
 
 [x] 2026-11-30 Codex, main: inceleme duzeltmeleri uygulandi. Toplu onay hedefleri sabitlendi, ayar/AI formlari periyodik yenilemeden ayrildi, sekme ve kaydirma yerlesimi, klavye eylemleri, monitor calisma alani ve tekil klasor secimi guncellendi. Release testleri 156/156. Siradaki adim: yeni derlemeyi canli GUI ve karisik DPI ile dogrula, teslim icin kullanici onayi.
+
+[x] 2026-11-30 Codex: yan kartlar tekrar ana panelin alt kenarina hizalandi. 156/156 test, kurulu EXE hash ve canli Ayrintilar/ana panel konumu dogrulandi.

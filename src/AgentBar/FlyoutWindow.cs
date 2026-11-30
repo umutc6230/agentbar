@@ -122,7 +122,8 @@ public sealed class FlyoutWindow : CardWindow
         var x = panelLeft - 6 - CardWidth >= wa.Left + 4 ? panelLeft - 6 - CardWidth : panelRight + 6;
         x = Math.Clamp(x, wa.Left + 4, Math.Max(wa.Left + 4, wa.Right - CardWidth - 4));
         var panelBottom = panel.Top + panel.Height - Shadow;
-        var y = page == Page.Details ? wa.Top + 8 : Math.Max(wa.Top + 8, Math.Min(fixedTop ?? panelBottom - (h - 2 * Shadow), wa.Bottom - (h - 2 * Shadow) - 8));
+        var cardHeight = h - 2 * Shadow;
+        var y = Math.Clamp(panelBottom - cardHeight, wa.Top + 8, Math.Max(wa.Top + 8, wa.Bottom - cardHeight - 8));
         fixedTop = y;
         Left = x - Shadow;
         Top = y - Shadow;
