@@ -675,25 +675,55 @@ public sealed class FlyoutWindow : CardWindow
         into.Children.Add(tools);
         if (aiModels.Count > 0)
         {
-            into.Children.Add(EditBox(aiSearch, text => { aiSearch = text; Render(); }));
-            var matches = aiModels.Where(m => (!aiFreeOnly || m.Free)
-                    && (aiSearch.Length == 0 || m.Id.Contains(aiSearch, StringComparison.OrdinalIgnoreCase) || m.Name.Contains(aiSearch, StringComparison.OrdinalIgnoreCase)))
-                .OrderByDescending(m => m.Context).Take(8).ToList();
-            foreach (var m in matches)
+            // live search: refills only the list, so the box keeps focus while typing
+            var search = new TextBox
             {
-                var line = new DockPanel { LastChildFill = true };
-                var meta = Theme.Text($"{m.Context / 1000}K · {m.PriceText}", 10.5, Theme.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center);
-                DockPanel.SetDock(meta, Dock.Right);
-                line.Children.Add(meta);
-                line.Children.Add(Theme.Text(m.Name, 11.5, m.Id == chosen ? Theme.Accent : Theme.Primary).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
-                into.Children.Add(Row(line, () =>
+                Text = aiSearch, Margin = new Thickness(12, 2, 12, 2), FontSize = 11.5, Background = Theme.Fg(0.06),
+                Foreground = Theme.Primary, BorderBrush = Theme.PanelBorder, Padding = new Thickness(4, 2, 4, 2),
+            };
+            System.Windows.Automation.AutomationProperties.SetName(search, L.T("Model ara", "Search models"));
+            search.PreviewMouseDown += (_, _) => { Native.Activate(this); search.Focus(); };
+            var count = Theme.Text("", 10.5, Theme.Tertiary).With(t => t.Margin = new Thickness(12, 0, 12, 2));
+            var list = new StackPanel();
+            void Fill()
+            {
+                list.Children.Clear();
+                var matches = aiModels.Where(m => (!aiFreeOnly || m.Free)
+                        && (aiSearch.Length == 0 || m.Id.Contains(aiSearch, StringComparison.OrdinalIgnoreCase) || m.Name.Contains(aiSearch, StringComparison.OrdinalIgnoreCase)))
+                    .OrderByDescending(m => m.Id == chosen).ThenByDescending(m => m.Free).ThenByDescending(m => m.Context).ToList();
+                count.Text = L.T($"{matches.Count} model", $"{matches.Count} models");
+                foreach (var m in matches)
                 {
-                    watcher.Settings = watcher.Settings with { AiModel = m.Id };
-                    try { watcher.Settings.Save(); } catch (Exception) { }
-                    Render();
-                }, chevron: false));
+                    var line = new DockPanel { LastChildFill = true };
+                    var meta = Theme.Text($"{m.Context / 1000}K · {m.PriceText}", 10.5, Theme.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center);
+                    DockPanel.SetDock(meta, Dock.Right);
+                    line.Children.Add(meta);
+                    line.Children.Add(Theme.Text(m.Name, 11.5, m.Id == chosen ? Theme.Accent : Theme.Primary, m.Id == chosen ? FontWeights.SemiBold : FontWeights.Normal)
+                        .With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = m.Id; }));
+                    list.Children.Add(Row(line, () =>
+                    {
+                        watcher.Settings = watcher.Settings with { AiModel = m.Id };
+                        try { watcher.Settings.Save(); } catch (Exception) { }
+                        Render();
+                    }, chevron: false));
+                }
+                if (matches.Count == 0) list.Children.Add(Note(L.T("Eşleşen model yok.", "No matching model.")));
             }
-            if (matches.Count == 0) into.Children.Add(Note(L.T("Eşleşen model yok.", "No matching model.")));
+            search.TextChanged += (_, _) => { aiSearch = search.Text; Fill(); };
+            Fill();
+            into.Children.Add(search);
+            into.Children.Add(count);
+            // the whole list, in its own scroll area with a visible bar (the wheel works too)
+            var scroll = new ScrollViewer
+            {
+                Content = list, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 6, 2),
+            };
+            scroll.PreviewMouseWheel += (_, e) =>
+            {
+                scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta / 3.0);
+                e.Handled = true;   // keep the outer card from taking the wheel
+            };
+            into.Children.Add(scroll);
         }
         if (key != null && chosen != null)
             into.Children.Add(Button(L.T("Test et", "Test"), () =>
