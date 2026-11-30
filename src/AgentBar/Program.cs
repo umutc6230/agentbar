@@ -111,6 +111,7 @@ public static class Program
 
         using var single = new Mutex(true, @"Local\agentbar", out var first);
         if (!first) return 0;
+        L.Configure(Settings.Load().Language);
         Theme.Reload();
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         var watcher = new Watcher();

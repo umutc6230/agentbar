@@ -552,7 +552,7 @@ public sealed class FlyoutWindow : CardWindow
             var ram = Theme.Text(L.Bytes(s.PrivateBytes), 12, Theme.Primary);
             Grid.SetColumn(ram, 2);
             row.Children.Add(ram);
-            System.Windows.Automation.AutomationProperties.SetName(row, (on ? "seçili: " : "seçili değil: ") + s.Name + " " + s.RootPid);
+            System.Windows.Automation.AutomationProperties.SetName(row, (on ? L.T("Seçili ", "Selected ") : L.T("Seçili değil ", "Not selected ")) + s.Name + " " + s.RootPid);
             var selectable = new Border { Child = row, Background = Brushes.Transparent };
             if (bulk == Bulk.None)
                 BindAction(selectable, () => { if (!bulkSkip.Remove(s.Key)) bulkSkip.Add(s.Key); Render(); });
@@ -1030,6 +1030,32 @@ public sealed class FlyoutWindow : CardWindow
         if (detailsTab == DetailsTab.Settings)
         {
         into.Children.Add(Caps(L.T("Ayarlar", "Settings")).With(t => t.Margin = new Thickness(12, 2, 12, 4)));
+        var language = new StackPanel { Margin = new Thickness(12, 2, 12, 6) };
+        var languageLabel = L.T("Arayüz dili", "Display language");
+        language.Children.Add(Theme.Text(languageLabel, 11.5, Theme.Primary));
+        var languageOptions = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
+        var preferred = watcher.Settings.Language is "tr" or "en" ? watcher.Settings.Language : null;
+        foreach (var (value, label) in new (string?, string)[]
+                 { (null, L.T("Otomatik (Windows)", "Automatic (Windows)")), ("tr", "Türkçe"), ("en", "English") })
+        {
+            var option = new RadioButton
+            {
+                Content = label, IsChecked = value == preferred, Foreground = Theme.Primary,
+                GroupName = "DisplayLanguage", Margin = new Thickness(0, 2, 10, 2), FontSize = 11.5,
+            };
+            option.PreviewMouseDown += (_, _) => Native.Activate(this);
+            option.Checked += (_, _) =>
+            {
+                watcher.Settings = watcher.Settings with { Language = value };
+                outcome = null;
+                SaveSettings();
+            };
+            languageOptions.Children.Add(option);
+        }
+        language.Children.Add(languageOptions);
+        into.Children.Add(language);
+        into.Children.Add(Note(L.T("Dil değişikliği AgentBar yeniden açıldığında uygulanır.",
+            "Language changes apply when AgentBar restarts."), Theme.Tertiary, 10.5));
         var notify = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 2, 12, 2) };
         notify.Children.Add(Theme.Text(L.T("Kalıntı bildirimleri", "Leftover notifications"), 11.5, Theme.Primary));
         notify.Children.Add(PanelWindow.Switch(watcher.Settings.Notifications, on =>

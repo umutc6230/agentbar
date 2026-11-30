@@ -152,3 +152,5 @@ yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows
 [x] 2026-11-30 Codex, main: inceleme duzeltmeleri uygulandi. Toplu onay hedefleri sabitlendi, ayar/AI formlari periyodik yenilemeden ayrildi, sekme ve kaydirma yerlesimi, klavye eylemleri, monitor calisma alani ve tekil klasor secimi guncellendi. Release testleri 156/156. Siradaki adim: yeni derlemeyi canli GUI ve karisik DPI ile dogrula, teslim icin kullanici onayi.
 
 [x] 2026-11-30 Codex: yan kartlar tekrar ana panelin alt kenarina hizalandi. 156/156 test, kurulu EXE hash ve canli Ayrintilar/ana panel konumu dogrulandi.
+
+[x] 2026-11-30 Codex: Ayarlar dil secimi (Otomatik, Turkce, English) eklendi, yeniden acilista Windows UI dili veya tercih uygulanir. Release 162/162. Siradaki adim: teslim onayi, ardindan kurulu GUI dil dogrulamasi.

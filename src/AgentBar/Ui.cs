@@ -60,9 +60,18 @@ public static class Theme
 /// Turkish when Windows is in Turkish, English otherwise.
 public static class L
 {
-    static readonly bool Tr = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "tr";
+    static bool Tr = UsesTurkish(null, CultureInfo.CurrentUICulture);
 
-    public static readonly CultureInfo Culture = Tr ? new CultureInfo("tr-TR") : CultureInfo.InvariantCulture;
+    internal static bool UsesTurkish(string? preference, CultureInfo windowsLanguage) => preference switch
+    {
+        "tr" => true,
+        "en" => false,
+        _ => windowsLanguage.TwoLetterISOLanguageName == "tr",
+    };
+
+    internal static void Configure(string? preference) => Tr = UsesTurkish(preference, CultureInfo.CurrentUICulture);
+
+    public static CultureInfo Culture => Tr ? CultureInfo.GetCultureInfo("tr-TR") : CultureInfo.GetCultureInfo("en-US");
 
     public static string T(string tr, string en) => Tr ? tr : en;
 

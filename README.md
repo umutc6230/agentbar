@@ -107,6 +107,10 @@ Or build it:
 dotnet publish src/AgentBar -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o dist
 ```
 
+## Display language
+
+AgentBar follows the Windows display language by default. Turkish Windows uses Turkish and other display languages use English. To override this, open **Details > Settings > Display language**, choose **Türkçe** or **English**, and reopen AgentBar.
+
 ## Privacy
 
 No telemetry, no admin rights, and no network requests unless you turn on the AI explanation (then only to openrouter.ai, only when you ask). Command lines are read only to recognise agents and are
