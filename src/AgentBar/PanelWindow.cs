@@ -9,23 +9,17 @@ using System.Windows.Threading;
 
 namespace AgentBar;
 
-/// The hover panel: a 328 pt card with the system, agent sessions (click one for its process tree), services
-/// and their ports. Never activated, so it never steals focus from the app you are in.
-public sealed partial class PanelWindow : System.Windows.Window
+/// The card both windows share: rounded, shadowed, theme coloured, never activated.
+public abstract class CardWindow : System.Windows.Window
 {
-    public const double CardWidth = 328;
     public const double Shadow = 14;
-    const int MaxTreeRows = 8;
-
-    readonly Watcher watcher;
-    readonly Border card;
+    protected readonly Border Card;
     readonly Border shadow;
-    readonly DispatcherTimer tick;
-    readonly HashSet<string> expanded = [];
+    public double CardWidth { get; }
 
-    public PanelWindow(Watcher watcher)
+    protected CardWindow(double width, string title)
     {
-        this.watcher = watcher;
+        CardWidth = width;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
@@ -33,464 +27,323 @@ public sealed partial class PanelWindow : System.Windows.Window
         ShowActivated = false;
         Topmost = true;
         ResizeMode = ResizeMode.NoResize;
-        Width = CardWidth + 2 * Shadow;
-        Title = "AgentBar panel";
+        Width = width + 2 * Shadow;
+        Title = title;
         shadow = new Border
         {
-            CornerRadius = new CornerRadius(16), Margin = new Thickness(Shadow), Background = Brushes.Black,
+            CornerRadius = new CornerRadius(12), Margin = new Thickness(Shadow), Background = Brushes.Black,
             Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 4, Direction = 270, Opacity = 0.35 },
         };
-        card = new Border
-        {
-            CornerRadius = new CornerRadius(16), Margin = new Thickness(Shadow), BorderThickness = new Thickness(0.5),
-        };
+        Card = new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(Shadow), BorderThickness = new Thickness(0.5) };
         var root = new Grid();
         root.Children.Add(shadow);
-        root.Children.Add(card);
+        root.Children.Add(Card);
         Content = root;
         SourceInitialized += (_, _) => Native.MakeToolWindow(this);
-        // the "2 s ago" text stays current while open
+    }
+
+    protected void Paint(FrameworkElement body)
+    {
+        Card.Background = Theme.PanelBackground;
+        Card.BorderBrush = Theme.PanelBorder;
+        shadow.Opacity = Theme.Light ? 0.5 : 1;
+        Card.Child = body;
+    }
+
+    protected double MeasureHeight(double max)
+    {
+        Card.MaxHeight = max;
+        var root = (FrameworkElement)Content;
+        root.Measure(new Size(Width, double.PositiveInfinity));
+        return root.DesiredSize.Height;
+    }
+
+    public static FrameworkElement Hairline() => new Rectangle { Height = 0.5, Fill = Theme.Fg(0.12) };
+
+    public static TextBlock Caps(string text) => Theme.Text(text.ToUpper(L.Culture), 10, Theme.Secondary, FontWeights.SemiBold);
+
+    public static Border Button(string title, Action action, Brush? fg = null, bool enabled = true)
+    {
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 3, 7, 3), Background = Brushes.Transparent,
+            Child = Theme.Text(title, 12, fg ?? Theme.Primary, FontWeights.Medium), Opacity = enabled ? 1 : 0.45,
+            Cursor = enabled ? Cursors.Hand : Cursors.Arrow, VerticalAlignment = VerticalAlignment.Center,
+        };
+        System.Windows.Automation.AutomationProperties.SetName(b, title);
+        b.MouseEnter += (_, _) => { if (enabled) b.Background = Theme.Fg(0.1); };
+        b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        b.MouseLeftButtonUp += (_, e) => { e.Handled = true; if (enabled) action(); };
+        return b;
+    }
+
+    /// A small rounded label; colour carries the severity, the text says it too.
+    public static Border Chip(string text, Severity sev)
+    {
+        var fg = sev switch { Severity.Danger => Theme.Hot, Severity.Warn => Theme.Warn, _ => Theme.Secondary };
+        return new Border
+        {
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(0, 3, 4, 0),
+            BorderBrush = fg, BorderThickness = new Thickness(0.8), Child = Theme.Text(text, 10.5, fg),
+        };
+    }
+
+    /// A clickable full-width row with a hover tint and a chevron.
+    public static Border Row(FrameworkElement content, Action click, bool chevron = true)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.Children.Add(content);
+        if (chevron)
+        {
+            var c = Theme.Text("›", 15, Theme.Tertiary).With(t => { t.Margin = new Thickness(6, -2, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; });
+            Grid.SetColumn(c, 1);
+            g.Children.Add(c);
+        }
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(6, 0, 6, 0),
+            Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = g,
+        };
+        b.MouseEnter += (_, _) => b.Background = Theme.Fg(0.07);
+        b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        b.MouseLeftButtonUp += (_, _) => click();
+        return b;
+    }
+}
+
+/// The hover panel: compact rows (system, leftovers, one row per agent, services). Each row opens the side
+/// flyout with the details, risk tags and the close action.
+public sealed class PanelWindow : CardWindow
+{
+    readonly Watcher watcher;
+    readonly DispatcherTimer tick;
+    TextBlock? ageText;
+    public readonly FlyoutWindow Flyout;
+
+    public PanelWindow(Watcher watcher) : base(288, "AgentBar panel")
+    {
+        this.watcher = watcher;
+        Flyout = new FlyoutWindow(watcher, this);
         tick = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => RenderAge(), Dispatcher);
-        IsVisibleChanged += (_, _) => { if (IsVisible) tick.Start(); else tick.Stop(); };
-        watcher.Changed += () => { if (IsVisible) Render(); };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) tick.Start();
+            else { tick.Stop(); Flyout.Close(force: true); }
+        };
+        watcher.Changed += () => { if (IsVisible) { Render(); Relayout?.Invoke(); } };
     }
 
     /// Set by the strip: re-lay the panel after its height changed.
     public Action? Relayout { get; set; }
 
-    TextBlock? ageText;
+    public void Render() => Paint(Body());
 
-    public void Render()
-    {
-        card.Background = Theme.PanelBackground;
-        card.BorderBrush = Theme.PanelBorder;
-        shadow.Opacity = Theme.Light ? 0.5 : 1;
-        card.Child = Body();
-    }
-
-    FrameworkElement Body()
-    {
-        var col = new StackPanel();
-        col.Children.Add(Header());
-        var scan = watcher.Last;
-        if (scan == null)
-        {
-            col.Children.Add(Hairline());
-            col.Children.Add(Note(L.T("İlk tarama yapılıyor...", "Scanning...")));
-        }
-        else
-        {
-            col.Children.Add(Hairline());
-            col.Children.Add(SystemSection(scan));
-            var agents = scan.Sessions.Where(s => s.Kind == AgentKind.Agent).ToList();
-            var services = scan.Sessions.Where(s => s.Kind == AgentKind.Service).ToList();
-            col.Children.Add(Hairline());
-            col.Children.Add(agents.Count == 0
-                ? Note(L.T("Açık ajan yok.", "No agents running."))
-                : SessionsSection(agents));
-            if (ExtraSections(scan) is { } extra)
-                foreach (var e in extra) { col.Children.Add(Hairline()); col.Children.Add(e); }
-            if (services.Count > 0)
-            {
-                col.Children.Add(Hairline());
-                col.Children.Add(ServicesSection(services));
-            }
-            var ports = scan.Sessions.SelectMany(s => s.Ports.Select(p => (Session: s, Port: p)))
-                .Where(x => x.Port.Proto == "tcp").OrderBy(x => x.Port.Port).ToList();
-            if (ports.Count > 0)
-            {
-                col.Children.Add(Hairline());
-                col.Children.Add(PortsSection(ports));
-            }
-        }
-        col.Children.Add(Hairline());
-        col.Children.Add(Footer());
-        return col;
-    }
-
-    /// Lays the card out above (or below, for a top taskbar) `anchor`, in device-independent units.
     public void Place(Rect anchor, Rect workArea)
     {
-        var root = (FrameworkElement)Content;
-        var maxCard = workArea.Height - 16;
-        card.MaxHeight = maxCard;
-        shadow.MaxHeight = maxCard;
-        root.Measure(new Size(Width, double.PositiveInfinity));
-        var h = root.DesiredSize.Height;
+        var h = MeasureHeight(workArea.Height - 16);
         double x, y;
         if (anchor.Width > anchor.Height)
         {
-            // horizontal taskbar: centred under / over the strip
             x = Math.Min(Math.Max(anchor.Left + anchor.Width / 2 - CardWidth / 2, workArea.Left + 8), workArea.Right - CardWidth - 8);
             y = anchor.Top < workArea.Top + workArea.Height / 2 ? anchor.Bottom + 5 : anchor.Top - 5 - (h - 2 * Shadow);
         }
         else
         {
-            // vertical taskbar: beside the strip, bottom-aligned with it, kept on screen
             x = anchor.Left < workArea.Left + workArea.Width / 2 ? anchor.Right + 5 : anchor.Left - 5 - CardWidth;
             y = Math.Max(workArea.Top + 8, Math.Min(anchor.Bottom - (h - 2 * Shadow), workArea.Bottom - (h - 2 * Shadow) - 8));
         }
         Left = x - Shadow;
         Top = Math.Max(workArea.Top, y - Shadow);
         Height = h;
+        if (Flyout.IsVisible) Flyout.PlaceBeside();
     }
 
-    static FrameworkElement Hairline() => new Rectangle { Height = 0.5, Fill = Theme.Fg(0.12) };
+    FrameworkElement Body()
+    {
+        var col = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        col.Children.Add(Header());
+        var scan = watcher.Last;
+        col.Children.Add(Hairline());
+        if (scan == null)
+        {
+            col.Children.Add(Theme.Text(L.T("İlk tarama yapılıyor...", "Scanning..."), 12, Theme.Secondary).With(t => t.Margin = new Thickness(12, 8, 12, 8)));
+            return col;
+        }
+        col.Children.Add(SystemBlock(scan));
 
-    static FrameworkElement Note(string text, Brush? fg = null) =>
-        Theme.Text(text, 12, fg ?? Theme.Secondary).With(t => { t.Margin = new Thickness(12, 9, 12, 10); t.TextWrapping = TextWrapping.Wrap; });
+        var residues = watcher.Residues.Where(r => r.Score >= 40).ToList();
+        var agents = scan.Sessions.Where(s => s.Kind == AgentKind.Agent).GroupBy(s => s.Agent).ToList();
+        var services = scan.Sessions.Where(s => s.Kind == AgentKind.Service).ToList();
 
-    static TextBlock Caps(string text) => Theme.Text(text.ToUpper(L.Culture), 10, Theme.Secondary, FontWeights.SemiBold);
+        col.Children.Add(Hairline());
+        col.Children.Add(Caps(L.T("Ajanlar", "Agents")).With(t => t.Margin = new Thickness(12, 7, 12, 2)));
+        if (agents.Count == 0)
+            col.Children.Add(Theme.Text(L.T("Açık ajan yok.", "No agents running."), 12, Theme.Secondary).With(t => t.Margin = new Thickness(12, 2, 12, 6)));
+        foreach (var g in agents.OrderByDescending(g => g.Sum(s => s.PrivateBytes)))
+            col.Children.Add(AgentRow(g.Key, g.ToList()));
 
-    // MARK: header
+        if (residues.Count > 0 || services.Count > 0) col.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 4)));
+        if (residues.Count > 0)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            line.Children.Add(Marks.Image("residue", "", 13, Theme.Warn).With(m => m.Margin = new Thickness(0, 0, 8, 0)));
+            line.Children.Add(Theme.Text(L.T($"{residues.Count} kalıntı adayı", $"{residues.Count} leftover candidates"), 12.5, Theme.Warn, FontWeights.SemiBold));
+            col.Children.Add(Row(line, () => Flyout.Open(FlyoutWindow.Page.Residues, null)));
+        }
+        if (services.Count > 0)
+        {
+            var ports = scan.Sessions.SelectMany(s => s.Ports).Count(p => p.Proto == "tcp");
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            line.Children.Add(Theme.Text(L.T("Servisler", "Services"), 12.5, Theme.Primary, FontWeights.SemiBold));
+            line.Children.Add(Theme.Text($"  {string.Join(", ", services.Select(s => s.Name))}" + (ports > 0 ? L.T($" · {ports} port", $" · {ports} ports") : ""),
+                11.5, Theme.Secondary).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.VerticalAlignment = VerticalAlignment.Center; }));
+            col.Children.Add(Row(line, () => Flyout.Open(FlyoutWindow.Page.Services, null)));
+        }
+        col.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 0)));
+        col.Children.Add(Footer());
+        return col;
+    }
 
     FrameworkElement Header()
     {
-        var g = new Grid { Margin = new Thickness(12, 9, 8, 8) };
+        var g = new Grid { Margin = new Thickness(12, 8, 8, 7) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.Children.Add(Marks.Image("agentbar", "AgentBar", 16, Theme.Primary).With(m => m.Margin = new Thickness(0, 0, 8, 0)));
-        var title = Theme.Text("AgentBar", 13, Theme.Primary, FontWeights.SemiBold);
-        title.VerticalAlignment = VerticalAlignment.Center;
+        g.Children.Add(Marks.Image("agentbar", "AgentBar", 15, Theme.Primary).With(m => m.Margin = new Thickness(0, 0, 8, 0)));
+        var title = Theme.Text("AgentBar", 13, Theme.Primary, FontWeights.SemiBold).With(t => t.VerticalAlignment = VerticalAlignment.Center);
         Grid.SetColumn(title, 1);
         g.Children.Add(title);
-        ageText = Theme.Text("", 11, Theme.Tertiary);
-        ageText.VerticalAlignment = VerticalAlignment.Center;
-        ageText.Margin = new Thickness(8, 0, 6, 0);
+        ageText = Theme.Text("", 11, watcher.Error != null ? Theme.Warn : Theme.Tertiary).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.Margin = new Thickness(6, 0, 4, 0); });
+        if (watcher.Error is { } err) ageText.ToolTip = L.T("Son tarama başarısız: ", "Last scan failed: ") + err;
         Grid.SetColumn(ageText, 2);
         g.Children.Add(ageText);
-        var scan = FooterButton(L.T("Tara", "Scan"), true, watcher.ScanNow);
+        var scan = Button(L.T("Tara", "Scan"), watcher.ScanNow);
         Grid.SetColumn(scan, 3);
         g.Children.Add(scan);
         RenderAge();
-
-        if (watcher.Error is not { } err) return g;
-        var sp = new StackPanel();
-        sp.Children.Add(g);
-        sp.Children.Add(Theme.Text(L.T("Son tarama başarısız: ", "Last scan failed: ") + err, 11, Theme.Warn)
-            .With(t => { t.Margin = new Thickness(12, 0, 12, 8); t.TextWrapping = TextWrapping.Wrap; }));
-        return sp;
+        return g;
     }
 
     void RenderAge()
     {
         if (ageText == null) return;
-        ageText.Text = watcher.LastOkUtc is { } t
-            ? L.T($"{PanelRows.Age(DateTime.UtcNow - t)} önce", $"{PanelRows.Age(DateTime.UtcNow - t)} ago")
-            : "";
+        var age = watcher.LastOkUtc is { } t ? L.T($"{PanelRows.Age(DateTime.UtcNow - t)} önce", $"{PanelRows.Age(DateTime.UtcNow - t)} ago") : "";
+        ageText.Text = watcher.Error != null ? "⚠ " + age : age;
     }
 
-    // MARK: system
-
-    static FrameworkElement SystemSection(ScanResult scan)
+    /// RAM, CPU and commit side by side: label, value, a thin bar; one summary line below.
+    static FrameworkElement SystemBlock(ScanResult scan)
     {
         var s = scan.System;
-        var sp = new StackPanel { Margin = new Thickness(12, 8, 12, 9) };
-        var model = StripModel.From(scan, false);
-        var ramFill = model.Level switch { MemoryLevel.Critical => Theme.Hot, MemoryLevel.Low => Theme.Warn, _ => Theme.Accent };
-        var usedRam = s.TotalPhysical - s.AvailablePhysical;
-        sp.Children.Add(Meter("RAM", L.T($"{PanelRows.Gb(s.AvailablePhysical)} boş / {PanelRows.Gb(s.TotalPhysical)}",
-            $"{PanelRows.Gb(s.AvailablePhysical)} free of {PanelRows.Gb(s.TotalPhysical)}"),
-            (double)usedRam / Math.Max(1, s.TotalPhysical), ramFill));
-        sp.Children.Add(Meter("CPU", L.T("tüm çekirdekler", "all cores"), (s.Cpu ?? 0) / 100, Theme.Accent, s.Cpu == null)
-            .With(m => m.Margin = new Thickness(0, 6, 0, 0)));
-        sp.Children.Add(Meter("Commit", $"{PanelRows.Gb(s.CommitUsed)} / {PanelRows.Gb(s.CommitLimit)}",
-            (double)s.CommitUsed / Math.Max(1, s.CommitLimit), Theme.Accent).With(m => m.Margin = new Thickness(0, 6, 0, 0)));
-
-        var agentsLine = L.T($"Ajanlar {L.Bytes(s.AgentPrivateBytes)}", $"Agents {L.Bytes(s.AgentPrivateBytes)}")
-            + (s.ServicePrivateBytes > 0 ? L.T($" · servisler {L.Bytes(s.ServicePrivateBytes)}", $" · services {L.Bytes(s.ServicePrivateBytes)}") : "");
-        sp.Children.Add(Theme.Text(agentsLine, 11, Theme.Secondary).With(t =>
+        var level = StripModel.From(scan, false).Level;
+        var ramFill = level switch { MemoryLevel.Critical => Theme.Hot, MemoryLevel.Low => Theme.Warn, _ => Theme.Accent };
+        var g = new Grid { Margin = new Thickness(12, 8, 12, 2) };
+        for (var i = 0; i < 3; i++) g.ColumnDefinitions.Add(new ColumnDefinition());
+        void Cell(int col, string label, double? frac, Brush fill, string tip)
         {
-            t.Margin = new Thickness(0, 8, 0, 0);
-            t.ToolTip = L.T("Private bytes: işlemin kendine ayırdığı bellek. Fiziksel RAM değildir; paylaşılan sayfalar sayılmaz.",
-                "Private bytes: memory committed by the process. Not physical RAM; shared pages are not counted.");
-        }));
-        var c = s.Capacity;
-        var capacity = c.Sessions is { } n
-            ? L.T($"Yeni oturum: ~{n} ({c.Samples} örnek{(c.Limit == "commit" ? ", commit sınırı" : "")})",
-                $"New sessions: ~{n} ({c.Samples} samples{(c.Limit == "commit" ? ", commit bound" : "")})")
-            : L.T($"Yeni oturum: tahmin için yeterli veri yok ({c.Samples}/{Capacity.MinSamples} örnek)",
-                $"New sessions: not enough data yet ({c.Samples}/{Capacity.MinSamples} samples)");
-        sp.Children.Add(Theme.Text(capacity, 11, Theme.Secondary).With(t => t.Margin = new Thickness(0, 2, 0, 0)));
-        return sp;
-    }
-
-    static FrameworkElement Meter(string label, string detail, double fraction, Brush fill, bool unknown = false)
-    {
-        var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
-        g.ColumnDefinitions.Add(new ColumnDefinition());
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
-        var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        left.Children.Add(Theme.Text(label, 12, Theme.Primary, FontWeights.SemiBold));
-        left.Children.Add(Theme.Text(detail, 11, Theme.Tertiary).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
-        g.Children.Add(left);
-        if (!unknown)
-        {
-            var track = new Track(fraction, 5, fill) { Margin = new Thickness(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(track, 1);
-            g.Children.Add(track);
+            var sp = new StackPanel { Margin = new Thickness(col == 0 ? 0 : 6, 0, col == 2 ? 0 : 6, 0), ToolTip = tip };
+            var top = new DockPanel();
+            top.Children.Add(Theme.Text(label, 11, Theme.Secondary));
+            var v = Theme.Text(frac is { } f ? $"%{Math.Round(f * 100):F0}" : "-", 11.5, Theme.Primary, FontWeights.SemiBold)
+                .With(t => t.HorizontalAlignment = HorizontalAlignment.Right);
+            DockPanel.SetDock(v, Dock.Right);
+            top.Children.Insert(0, v);
+            sp.Children.Add(top);
+            sp.Children.Add(new Track(frac ?? 0, 3, fill) { Margin = new Thickness(0, 3, 0, 0) });
+            Grid.SetColumn(sp, col);
+            g.Children.Add(sp);
         }
-        var pct = Theme.Text(unknown ? "-" : $"%{Math.Round(fraction * 100):F0}", 13, Theme.Primary, FontWeights.Medium);
-        pct.HorizontalAlignment = HorizontalAlignment.Right;
-        pct.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(pct, 2);
-        g.Children.Add(pct);
-        return g;
-    }
+        Cell(0, "RAM", 1 - (double)s.AvailablePhysical / Math.Max(1, s.TotalPhysical), ramFill,
+            L.T($"{PanelRows.Gb(s.AvailablePhysical)} boş / {PanelRows.Gb(s.TotalPhysical)}", $"{PanelRows.Gb(s.AvailablePhysical)} free of {PanelRows.Gb(s.TotalPhysical)}"));
+        Cell(1, "CPU", s.Cpu / 100, Theme.Accent, L.T("Tüm çekirdekler", "All cores"));
+        Cell(2, "Commit", (double)s.CommitUsed / Math.Max(1, s.CommitLimit), Theme.Accent,
+            $"{PanelRows.Gb(s.CommitUsed)} / {PanelRows.Gb(s.CommitLimit)}");
 
-    // MARK: sessions
-
-    FrameworkElement SessionsSection(IReadOnlyList<SessionView> sessions)
-    {
-        var sp = new StackPanel { Margin = new Thickness(12, 8, 12, 8) };
-        sp.Children.Add(ColumnsHeader(L.T($"Oturumlar ({sessions.Count})", $"Sessions ({sessions.Count})")));
-        var list = new StackPanel();
-        foreach (var s in sessions) list.Children.Add(SessionRow(s));
-        // many sessions scroll inside the card instead of pushing the panel off screen
-        sp.Children.Add(new ScrollViewer
-        {
-            Content = list, MaxHeight = Math.Max(180, SystemParameters.WorkArea.Height * 0.4),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false,   // wheel scrolls; a bar would cover the RAM column
-        });
+        var c = s.Capacity;
+        var cap = c.Sessions is { } n ? L.T($"yeni oturum ~{n}", $"~{n} more sessions") : L.T("yeni oturum: veri az", "capacity: not enough data");
+        var summary = Theme.Text(L.T($"{PanelRows.Gb(s.AvailablePhysical)} boş · ajanlar {L.Bytes(s.AgentPrivateBytes)} · {cap}",
+            $"{PanelRows.Gb(s.AvailablePhysical)} free · agents {L.Bytes(s.AgentPrivateBytes)} · {cap}"), 11, Theme.Tertiary)
+            .With(t =>
+            {
+                t.Margin = new Thickness(12, 5, 12, 8);
+                t.TextTrimming = TextTrimming.CharacterEllipsis;
+                t.ToolTip = L.T($"Ajan belleği private bytes'tır (fiziksel RAM değil). Kapasite {c.Samples}/{Capacity.MinSamples} örnekle hesaplanır.",
+                    $"Agent memory is private bytes (not physical RAM). Capacity needs {Capacity.MinSamples} samples, has {c.Samples}.");
+            });
+        var sp = new StackPanel();
+        sp.Children.Add(g);
+        sp.Children.Add(summary);
         return sp;
     }
 
-    static FrameworkElement ColumnsHeader(string title)
+    FrameworkElement AgentRow(string agent, List<SessionView> sessions)
     {
-        var g = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-        g.ColumnDefinitions.Add(new ColumnDefinition());
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
-        g.Children.Add(Caps(title));
-        var cpu = Caps("CPU").With(t => t.HorizontalAlignment = HorizontalAlignment.Right);
-        Grid.SetColumn(cpu, 1);
-        g.Children.Add(cpu);
-        var ram = Caps("RAM").With(t => t.HorizontalAlignment = HorizontalAlignment.Right);
-        Grid.SetColumn(ram, 2);
-        g.Children.Add(ram);
-        return g;
-    }
-
-    FrameworkElement SessionRow(SessionView s)
-    {
-        var open = expanded.Contains(s.Key);
-        var sp = new StackPanel();
-        var row = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(4, 4, 4, 4), Margin = new Thickness(-4, 0, -4, 0), Cursor = Cursors.Hand, Background = Brushes.Transparent };
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition());
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
-        g.Children.Add(new Border
-        {
-            Width = 18, Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Top,
-            Child = Marks.Image(s.Agent, s.Name, 15, AgentColour(s.Agent)),
-        });
-        var titles = new StackPanel();
-        titles.Children.Add(Theme.Text($"{(open ? "▾" : "▸")} {s.Name}", 12.5, Theme.Primary, FontWeights.SemiBold));
-        var where = s.Path is { } p ? System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(p) ?? "") : "";
-        var sub = L.T($"PID {s.RootPid} · {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} · {s.Processes.Count} süreç",
-            $"PID {s.RootPid} · {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} · {s.Processes.Count} processes")
-            + (s.ImageOnly ? L.T(" · zayıf kanıt", " · weak evidence") : "");
-        titles.Children.Add(Theme.Text(sub, 11, Theme.Secondary).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = s.Path; }));
-        Grid.SetColumn(titles, 1);
-        g.Children.Add(titles);
-        var cpu = Theme.Text(PanelRows.Cpu(s.Cpu), 12, Theme.Primary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Top; });
-        Grid.SetColumn(cpu, 2);
-        g.Children.Add(cpu);
-        var ram = Theme.Text(L.Bytes(s.PrivateBytes), 12, Theme.Primary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Top; });
-        Grid.SetColumn(ram, 3);
-        g.Children.Add(ram);
-        row.Child = g;
-        row.MouseEnter += (_, _) => row.Background = Theme.Fg(0.07);
-        row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-        row.MouseLeftButtonUp += (_, _) =>
-        {
-            if (!expanded.Remove(s.Key)) expanded.Add(s.Key);
-            Render();
-            Relayout?.Invoke();
-        };
-        System.Windows.Automation.AutomationProperties.SetName(row, $"{s.Name}, PID {s.RootPid}, {L.Bytes(s.PrivateBytes)}");
-        sp.Children.Add(row);
-        if (open) sp.Children.Add(TreeBlock(s));
-        return sp;
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+        var first = sessions[0];
+        g.Children.Add(Marks.Image(agent, first.Name, 14, AgentColour(agent)).With(m => { m.Margin = new Thickness(0, 0, 8, 0); m.VerticalAlignment = VerticalAlignment.Center; }));
+        var name = Theme.Text(first.Name, 12.5, Theme.Primary, FontWeights.SemiBold).With(t => t.VerticalAlignment = VerticalAlignment.Center);
+        if (sessions.Count > 1) name.Inlines.Add(new System.Windows.Documents.Run($"  ×{sessions.Count}") { Foreground = Theme.Secondary, FontWeight = FontWeights.Normal });
+        var worst = sessions.SelectMany(s => PanelRows.Tags(s, watcher.IdleFor(s.Key))).Select(t => t.Sev).DefaultIfEmpty(Severity.Info).Max();
+        if (worst > Severity.Info)
+            name.Inlines.Add(new System.Windows.Documents.Run("  ●") { Foreground = worst == Severity.Danger ? Theme.Hot : Theme.Warn, FontSize = 9 });
+        Grid.SetColumn(name, 1);
+        g.Children.Add(name);
+        double? cpu = sessions.All(s => s.Cpu != null) ? sessions.Sum(s => s.Cpu!.Value) : null;
+        var c = Theme.Text(PanelRows.Cpu(cpu), 11.5, Theme.Secondary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
+        Grid.SetColumn(c, 2);
+        g.Children.Add(c);
+        var r = Theme.Text(L.Bytes(sessions.Sum(s => s.PrivateBytes)), 11.5, Theme.Primary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
+        Grid.SetColumn(r, 3);
+        g.Children.Add(r);
+        return Row(g, () => Flyout.Open(FlyoutWindow.Page.Agent, agent));
     }
 
-    static FrameworkElement TreeBlock(SessionView s)
-    {
-        var sp = new StackPanel { Margin = new Thickness(26, 0, 0, 6) };
-        var rows = PanelRows.Tree(s.Processes);
-        foreach (var (p, depth) in rows.Take(MaxTreeRows))
-        {
-            var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
-            var prefix = depth == 0 ? "" : new string(' ', (depth - 1) * 3) + "└ ";
-            var name = Theme.Text($"{prefix}{p.Image}", 11, Theme.Secondary)
-                .With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = $"PID {p.Pid}"; });
-            if (p.Shared) name.Inlines.Add(new System.Windows.Documents.Run(L.T("  paylaşılan", "  shared")) { Foreground = Theme.Warn });
-            g.Children.Add(name);
-            var cpu = Theme.Text(PanelRows.Cpu(p.Cpu), 11, Theme.Tertiary).With(t => t.HorizontalAlignment = HorizontalAlignment.Right);
-            Grid.SetColumn(cpu, 1);
-            g.Children.Add(cpu);
-            var ram = Theme.Text(L.Bytes(p.PrivateBytes), 11, Theme.Tertiary).With(t => t.HorizontalAlignment = HorizontalAlignment.Right);
-            Grid.SetColumn(ram, 2);
-            g.Children.Add(ram);
-            sp.Children.Add(g);
-        }
-        if (rows.Count > MaxTreeRows)
-            sp.Children.Add(Theme.Text(L.T($"+{rows.Count - MaxTreeRows} süreç daha (Ayrıntılar)", $"+{rows.Count - MaxTreeRows} more (Details)"), 11, Theme.Tertiary));
-        foreach (var port in s.Ports.Where(p => p.Proto == "tcp"))
-            sp.Children.Add(Theme.Text($":{port.Port} {ClassText(port.Class)}", 11, port.Class == AddressClass.Loopback ? Theme.Tertiary : Theme.Warn));
-        return sp;
-    }
-
-    static Brush AgentColour(string agent) => agent switch
+    public static Brush AgentColour(string agent) => agent switch
     {
         "claude-code" => Theme.Claude,
         "gemini" => Theme.Accent,
         _ => Theme.Primary,
     };
 
-    // MARK: services and ports
-
-    static FrameworkElement ServicesSection(IReadOnlyList<SessionView> services)
-    {
-        var sp = new StackPanel { Margin = new Thickness(12, 8, 12, 9) };
-        sp.Children.Add(Caps(L.T("Paylaşılan servisler", "Shared services")).With(t => t.Margin = new Thickness(0, 0, 0, 4)));
-        foreach (var s in services)
-        {
-            var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
-            g.Children.Add(Marks.Image(s.Agent, s.Name, 13, Theme.Secondary).With(m => m.Margin = new Thickness(2, 0, 9, 0)));
-            var ports = string.Join(" ", s.Ports.Where(p => p.Proto == "tcp").Select(p => $":{p.Port}"));
-            var t = Theme.Text(s.Name + (ports.Length > 0 ? "  " + ports : ""), 12, Theme.Primary)
-                .With(x => { x.TextTrimming = TextTrimming.CharacterEllipsis; x.VerticalAlignment = VerticalAlignment.Center; });
-            t.ToolTip = L.T("Paylaşılan servis: bir ajan kapandı diye kalıntı sayılmaz.", "Shared service: never treated as a leftover.");
-            Grid.SetColumn(t, 1);
-            g.Children.Add(t);
-            var ram = Theme.Text(L.Bytes(s.PrivateBytes), 12, Theme.Primary).With(x => x.HorizontalAlignment = HorizontalAlignment.Right);
-            Grid.SetColumn(ram, 2);
-            g.Children.Add(ram);
-            sp.Children.Add(g);
-        }
-        return sp;
-    }
-
-    static string ClassText(AddressClass c) => c switch
-    {
-        AddressClass.Loopback => L.T("yalnız bu makine", "this machine only"),
-        AddressClass.Any => L.T("tüm arayüzler", "all interfaces"),
-        _ => L.T("yerel ağ adresi", "network address"),
-    };
-
-    static FrameworkElement PortsSection(IReadOnlyList<(SessionView Session, PortView Port)> ports)
-    {
-        var sp = new StackPanel { Margin = new Thickness(12, 8, 12, 9) };
-        sp.Children.Add(Caps(L.T("Dinleyen portlar", "Listening ports")).With(t => t.Margin = new Thickness(0, 0, 0, 4)));
-        foreach (var (s, p) in ports.Take(8))
-        {
-            var g = new Grid { Margin = new Thickness(0, 1, 0, 1) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
-            g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.Children.Add(Theme.Text($":{p.Port}", 12, Theme.Primary, FontWeights.Medium));
-            var owner = Theme.Text($"{s.Name} · PID {p.Pid}", 11, Theme.Secondary).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.VerticalAlignment = VerticalAlignment.Center; });
-            Grid.SetColumn(owner, 1);
-            g.Children.Add(owner);
-            var cls = Theme.Text((p.Class == AddressClass.Loopback ? "" : "⚠ ") + ClassText(p.Class), 11,
-                p.Class == AddressClass.Loopback ? Theme.Tertiary : Theme.Warn).With(t => t.VerticalAlignment = VerticalAlignment.Center);
-            if (p.Class != AddressClass.Loopback)
-                cls.ToolTip = L.T("Tüm arayüzlerde dinliyor. Firewall durumu bilinmiyor; internete açık olduğu anlamına gelmez.",
-                    "Listening on all interfaces. Firewall state unknown; this does not mean it is reachable from the internet.");
-            Grid.SetColumn(cls, 2);
-            g.Children.Add(cls);
-            sp.Children.Add(g);
-        }
-        if (ports.Count > 8) sp.Children.Add(Theme.Text($"+{ports.Count - 8}", 11, Theme.Tertiary));
-        return sp;
-    }
-
-    // MARK: footer
-
     FrameworkElement Footer()
     {
-        var g = new Grid { Margin = new Thickness(8, 6, 8, 8) };
+        var g = new Grid { Margin = new Thickness(6, 4, 6, 2) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        g.Children.Add(FooterButton(L.T("Ayrıntılar", "Details"), true, () => OpenDetails?.Invoke()));
-
-        var login = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        login.Children.Add(Theme.Text(L.T("Girişte başlat", "Launch at login"), 12, Theme.Primary));
-        login.Children.Add(Switch(Login.Enabled, on =>
-        {
-            try { Login.Enabled = on; } catch (Exception) { }
-            Render();
-        }));
+        g.Children.Add(Button(L.T("Ayrıntılar", "Details"), () => Flyout.Open(FlyoutWindow.Page.Details, null)));
+        var login = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        login.Children.Add(Theme.Text(L.T("Girişte başlat", "Launch at login"), 11.5, Theme.Secondary));
+        login.Children.Add(Switch(Login.Enabled, on => { try { Login.Enabled = on; } catch (Exception) { } Render(); }));
         Grid.SetColumn(login, 1);
         g.Children.Add(login);
-
-        var quit = FooterButton(L.T("Çık", "Quit"), true, () => Application.Current.Shutdown());
+        var quit = Button(L.T("Çık", "Quit"), () => Application.Current.Shutdown());
         Grid.SetColumn(quit, 2);
         g.Children.Add(quit);
         return g;
     }
 
-    /// Set by the app: opens the details window.
-    public Action? OpenDetails { get; set; }
-
-    static FrameworkElement FooterButton(string title, bool enabled, Action action)
-    {
-        var b = new Border
-        {
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 4, 6, 4), Background = Brushes.Transparent,
-            Child = Theme.Text(title, 12, Theme.Primary), Opacity = enabled ? 1 : 0.5, Cursor = Cursors.Hand,
-        };
-        System.Windows.Automation.AutomationProperties.SetName(b, title);
-        b.MouseEnter += (_, _) => b.Background = Theme.Fg(0.1);
-        b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
-        b.MouseLeftButtonUp += (_, _) => { if (enabled) action(); };
-        return b;
-    }
-
-    /// The mini switch.
-    static FrameworkElement Switch(bool on, Action<bool> changed)
+    public static FrameworkElement Switch(bool on, Action<bool> changed)
     {
         var knob = new Ellipse
         {
-            Width = 13, Height = 13, Fill = Brushes.White, Margin = new Thickness(1),
+            Width = 11, Height = 11, Fill = Brushes.White, Margin = new Thickness(1),
             HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-            Effect = new DropShadowEffect { BlurRadius = 2, ShadowDepth = 0.5, Opacity = 0.3 },
         };
         var b = new Border
         {
-            Width = 26, Height = 15, CornerRadius = new CornerRadius(7.5), Margin = new Thickness(6, 0, 0, 0),
+            Width = 24, Height = 13, CornerRadius = new CornerRadius(6.5), Margin = new Thickness(6, 0, 0, 0),
             Background = on ? Theme.Accent : Theme.Fg(0.22), Child = knob, Cursor = Cursors.Hand,
         };
-        System.Windows.Automation.AutomationProperties.SetName(b, L.T("Girişte başlat", "Launch at login"));
         b.MouseLeftButtonUp += (_, _) => changed(!on);
         return b;
-    }
-
-    /// Residues and the confirmation view hook in here (AB-011+).
-    partial void Extra(ScanResult scan, List<FrameworkElement> into);
-
-    List<FrameworkElement>? ExtraSections(ScanResult scan)
-    {
-        var list = new List<FrameworkElement>();
-        Extra(scan, list);
-        return list.Count > 0 ? list : null;
     }
 }

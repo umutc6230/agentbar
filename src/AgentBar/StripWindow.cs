@@ -21,6 +21,7 @@ public sealed class StripWindow : System.Windows.Window
     readonly DispatcherTimer keepOnTop, hover;
     Native.RECT lastTaskbar, lastNeighbour;
     public readonly PanelWindow Panel;
+    readonly ToastWindow toast = new();
     bool pinned;
     DateTime? enteredAt, leftAt;
     bool clickClosed;   // closed by a click: no hover re-open until the cursor leaves the strip
@@ -32,6 +33,7 @@ public sealed class StripWindow : System.Windows.Window
     {
         this.watcher = watcher;
         Panel = new PanelWindow(watcher) { Relayout = PlacePanel };
+        HoldPanel = () => Panel.Flyout.Holding;
         hover = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Input, (_, _) => Track(), Dispatcher);
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -55,6 +57,11 @@ public sealed class StripWindow : System.Windows.Window
 
         SourceInitialized += (_, _) => { Native.MakeToolWindow(this); Render(); keepOnTop.Start(); };
         watcher.Changed += Render;
+        toast.Clicked = () => { ShowPanel(pin: true); Panel.Flyout.Open(FlyoutWindow.Page.Residues, null); };
+        watcher.Changed += () =>
+        {
+            if (watcher.Settings.Notifications && !Panel.IsVisible && IsVisible) toast.Offer(watcher.Residues, StripRect());
+        };
         SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { Theme.Reload(); Render(); Panel.Render(); });
     }
 
@@ -118,7 +125,8 @@ public sealed class StripWindow : System.Windows.Window
     {
         var p = Native.Cursor();
         var overItem = Native.Rect(new WindowInteropHelper(this).Handle).Contains(p);
-        var overPanel = Panel.IsVisible && Native.Rect(new WindowInteropHelper(Panel).Handle).Contains(p);
+        var overPanel = Panel.IsVisible && (Native.Rect(new WindowInteropHelper(Panel).Handle).Contains(p)
+            || Panel.Flyout.IsVisible && Native.Rect(new WindowInteropHelper(Panel.Flyout).Handle).Contains(p));
         var now = DateTime.Now;
         enteredAt = overItem ? enteredAt ?? now : null;
         if (!overItem) clickClosed = false;
@@ -141,7 +149,7 @@ public sealed class StripWindow : System.Windows.Window
 
     void Render()
     {
-        var model = StripModel.From(watcher.Last, watcher.Error != null);
+        var model = StripModel.From(watcher.Last, watcher.Error != null, watcher.Residues.Count(r => r.Score >= 40));
         System.Windows.Automation.AutomationProperties.SetName(item, model.Describe());
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
@@ -183,6 +191,13 @@ public sealed class StripWindow : System.Windows.Window
             ram.Margin = new Thickness(9, 0, 0, 0);
             ram.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(ram);
+        }
+        if (model.Residues > 0)
+        {
+            var res = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            res.Children.Add(Marks.Image("residue", "", 11, Theme.Warn));
+            res.Children.Add(Theme.Text(model.Residues.ToString(), 12.5, Theme.Warn, FontWeights.SemiBold).With(t => { t.Margin = new Thickness(3, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; }));
+            row.Children.Add(res);
         }
         item.Child = row;
         Position(force: true);
@@ -255,7 +270,7 @@ public sealed class StripWindow : System.Windows.Window
     }
 }
 
-static class Native
+static partial class Native
 {
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT

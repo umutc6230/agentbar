@@ -1,8 +1,27 @@
 namespace AgentBar;
 
 /// Text and ordering for the panel, kept out of WPF so it can be tested.
+public enum Severity { Info, Warn, Danger }
+
 public static class PanelRows
 {
+    /// Risk tags for one live session, worst first, so the user can judge before closing it.
+    public static List<(string Text, Severity Sev)> Tags(SessionView s, TimeSpan? idle)
+    {
+        var tags = new List<(string, Severity)>();
+        var busy = s.Cpu > 2 || idle < TimeSpan.FromMinutes(2);
+        if (busy) tags.Add((L.T("Çalışıyor · kaydedilmemiş iş olabilir", "Working · may have unsaved work"), Severity.Danger));
+        if (s.Ports.Any(p => p.Class != AddressClass.Loopback)) tags.Add((L.T("Ağa açık port", "Port open to the network"), Severity.Warn));
+        if (s.Processes.Any(p => p.Shared)) tags.Add((L.T("Paylaşılan süreç", "Shared process"), Severity.Warn));
+        if (s.PrivateBytes >= 3L << 29) tags.Add((L.T("Yüksek RAM", "High memory"), Severity.Warn));
+        if (s.ImageOnly) tags.Add((L.T("Zayıf kanıt", "Weak evidence"), Severity.Warn));
+        if (!busy && idle is { } i && i >= TimeSpan.FromMinutes(10))
+            tags.Add((L.T($"{Age(i)} boşta", $"idle {Age(i)}"), Severity.Info));
+        foreach (var p in s.Ports.Where(p => p.Proto == "tcp" && p.Class == AddressClass.Loopback).Take(3))
+            tags.Add(($":{p.Port}", Severity.Info));
+        return tags;
+    }
+
     /// The session's processes depth first from its root, each with its depth (root = 0). Processes whose
     /// parent is not in the session (extra roots of a grouped session) start at depth 0 after the root's tree.
     public static List<(ProcessView Proc, int Depth)> Tree(IReadOnlyList<ProcessView> procs)

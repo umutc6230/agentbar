@@ -39,14 +39,18 @@ public static class Sessions
     }
 }
 
-public sealed record ProcessView(int Pid, int ParentPid, string Image, double? Cpu, long PrivateBytes, long WorkingSet, bool Shared);
+public sealed record ProcessView(int Pid, int ParentPid, long CreateTime, string Image, double? Cpu, long PrivateBytes, long WorkingSet, bool Shared)
+{
+    public ProcId Id => new(Pid, CreateTime);
+}
 
 public sealed record PortView(string Proto, string Address, int Port, AddressClass Class, int Pid);
 
+/// <param name="Launcher">What started the session (TermFlow, Claude desktop, Terminal...), shells skipped.</param>
 public sealed record SessionView(
     string Key, string Agent, string Name, AgentKind Kind, bool ImageOnly, int RootPid, DateTime StartedUtc,
     string? Path, double? Cpu, long PrivateBytes, long WorkingSet,
-    IReadOnlyList<ProcessView> Processes, IReadOnlyList<PortView> Ports);
+    IReadOnlyList<ProcessView> Processes, IReadOnlyList<PortView> Ports, string? Launcher = null);
 
 /// <param name="Cpu">Whole machine, 0-100; null without a second sample.</param>
 /// <param name="AgentPrivateBytes">Agent sessions (not services), each process counted once.</param>
@@ -55,7 +59,14 @@ public sealed record SystemView(
     long TotalPhysical, long AvailablePhysical, long CommitUsed, long CommitLimit, double? Cpu,
     long AgentPrivateBytes, long ServicePrivateBytes, CapacityEstimate Capacity);
 
-public sealed record ScanResult(DateTime AtUtc, double ElapsedMs, int ProcessCount, SystemView System, IReadOnlyList<SessionView> Sessions);
+public sealed record ScanResult(DateTime AtUtc, double ElapsedMs, int ProcessCount, SystemView System, IReadOnlyList<SessionView> Sessions)
+{
+    /// Every process of the scan, for the leftover tracker; not printed by --probe.
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<ProcInfo> All { get; init; } = [];
+
+    /// Every listening TCP / bound UDP endpoint, not only those of sessions.
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Endpoint> Endpoints { get; init; } = [];
+}
 
 /// One full scan: processes (twice, for CPU), agent matching, ownership, memory, ports. No command line leaves
 /// this method: it is used for matching and dropped.
@@ -63,7 +74,8 @@ public static class Scanner
 {
     /// <param name="cpu">A sampler kept between scans (the strip): CPU comes from the previous scan, no wait.
     /// Without one (--probe) the scan samples twice, <paramref name="cpuIntervalMs"/> apart.</param>
-    public static ScanResult Run(IReadOnlyList<Signature>? signatures = null, int cpuIntervalMs = 1000, CpuSampler? cpu = null)
+    public static ScanResult Run(IReadOnlyList<Signature>? signatures = null, int cpuIntervalMs = 1000, CpuSampler? cpu = null,
+        IReadOnlyList<long>? sessionPeaks = null)
     {
         var started = DateTime.UtcNow;
         if (cpu == null)
@@ -92,7 +104,8 @@ public static class Scanner
             tree,
             [.. groups.Select(g => (g.Key, g.Root.Id)), .. groups.SelectMany(g => g.ExtraRoots.Select(r => (g.Key, r.Id)))]);
 
-        var endpoints = Ports.Snapshot().Where(e => e.IsListener || e.Proto == Proto.Udp).ToLookup(e => e.Pid);
+        var listening = Ports.Snapshot().Where(e => e.IsListener || e.Proto == Proto.Udp).ToList();
+        var endpoints = listening.ToLookup(e => e.Pid);
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var sessions = groups.Select(g =>
         {
@@ -104,13 +117,14 @@ public static class Scanner
                 g.Key, g.Match.Signature.Id, g.Match.Signature.Name, g.Match.Signature.Kind, g.Match.ImageOnly,
                 g.Root.Pid, DateTime.FromFileTimeUtc(g.Root.CreateTime), Home(paths.GetValueOrDefault(g.Root.Id), home),
                 cpuSum, procs.Sum(p => p.PrivateBytes), procs.Sum(p => p.WorkingSet),
-                [.. procs.Select(p => new ProcessView(p.Pid, p.ParentPid, p.Image,
+                [.. procs.Select(p => new ProcessView(p.Pid, p.ParentPid, p.CreateTime, p.Image,
                     load.ByProcess.TryGetValue(p.Id, out var c) ? Math.Round(c, 1) : null,
                     p.PrivateBytes, p.WorkingSet, assignment.Shared.Contains(p.Id)))],
                 [.. procs.SelectMany(p => endpoints[p.Pid])
                     .Select(e => new PortView(e.Proto.ToString().ToLowerInvariant(), e.Local.ToString(), e.LocalPort, e.Class, e.Pid))
                     .DistinctBy(v => (v.Proto, v.Address, v.Port))
-                    .OrderBy(v => v.Port)]);
+                    .OrderBy(v => v.Port)],
+                Launcher(tree, g.Root));
         }).OrderByDescending(s => s.PrivateBytes).ToList();
 
         // a process shared by an agent and a service counts as the agent's
@@ -124,11 +138,37 @@ public static class Scanner
             .SelectMany(g => assignment.BySession.GetValueOrDefault(g.Key) ?? []).Select(p => p.Id).ToHashSet();
 
         var mem = SystemMemory.Read();
-        // shortcut: no session peak history yet, so capacity stays "not enough samples" until state.json (M1)
         var system = new SystemView(mem.TotalPhysical, mem.AvailablePhysical, mem.CommitUsed, mem.CommitLimit,
             load.System is { } s ? Math.Round(s, 1) : null, Distinct(AgentKind.Agent), Distinct(AgentKind.Service, agentIds),
-            Capacity.Estimate(mem, []));
-        return new ScanResult(started, Math.Round((DateTime.UtcNow - started).TotalMilliseconds), snap.Count, system, sessions);
+            Capacity.Estimate(mem, sessionPeaks ?? []));
+        return new ScanResult(started, Math.Round((DateTime.UtcNow - started).TotalMilliseconds), snap.Count, system, sessions)
+        {
+            All = snap, Endpoints = listening,
+        };
+    }
+
+    static readonly HashSet<string> Shells = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cmd.exe", "pwsh.exe", "powershell.exe", "bash.exe", "sh.exe", "node.exe", "conhost.exe", "OpenConsole.exe", "wsl.exe",
+    };
+
+    /// The first non-shell ancestor, by a friendly name.
+    internal static string? Launcher(ProcTree tree, ProcInfo root)
+    {
+        var p = tree.Parent(root);
+        for (var i = 0; p != null && i < 16 && Shells.Contains(p.Image); i++) p = tree.Parent(p);
+        if (p == null) return null;
+        var image = p.Image;
+        return image.ToLowerInvariant() switch
+        {
+            "claude.exe" => L.T("Claude masaüstü", "Claude desktop"),
+            "chatgpt.exe" => "Codex app",
+            "windowsterminal.exe" => "Terminal",
+            "code.exe" => "VS Code",
+            "cursor.exe" => "Cursor",
+            "explorer.exe" => L.T("Masaüstü", "Desktop"),
+            _ => System.IO.Path.GetFileNameWithoutExtension(image).Replace(" Agent IDE", ""),
+        };
     }
 
     static string? Home(string? path, string home) =>

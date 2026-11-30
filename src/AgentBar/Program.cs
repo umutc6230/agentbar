@@ -35,6 +35,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--ctrl-c") return Actions.CtrlCHelper(args);
         if (args.Contains("--probe"))
         {
             Out().WriteLine(ToJson(Scanner.Run()));
