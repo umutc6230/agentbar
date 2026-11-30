@@ -2,7 +2,7 @@ namespace AgentBar;
 
 public enum MemoryLevel { Ok, Low, Critical }
 
-public sealed record StripAgent(string Agent, string Name, int Sessions);
+public sealed record StripAgent(string Agent, string Name, int Sessions, bool Waiting = false);
 
 /// What the taskbar strip shows, computed from a scan (PRD 6.2). No WPF here, so it is testable.
 /// <param name="Agents">One entry per agent kind, in a fixed order; empty when nothing runs.</param>
@@ -16,7 +16,7 @@ public sealed record StripModel(IReadOnlyList<StripAgent> Agents, long AgentByte
 
     public int SessionCount => Agents.Sum(a => a.Sessions);
 
-    public static StripModel From(ScanResult? scan, bool degraded, int residues = 0)
+    public static StripModel From(ScanResult? scan, bool degraded, int residues = 0, Func<SessionView, bool>? waiting = null)
     {
         if (scan == null) return new([], 0, MemoryLevel.Ok, degraded);
         var order = AgentBar.Agents.Builtin.Select(s => s.Id).Distinct().ToList();
@@ -24,7 +24,7 @@ public sealed record StripModel(IReadOnlyList<StripAgent> Agents, long AgentByte
         var agents = scan.Sessions
             .Where(s => s.Kind == AgentKind.Agent)
             .GroupBy(s => s.Agent)
-            .Select(g => new StripAgent(g.Key, g.First().Name, g.Count()))
+            .Select(g => new StripAgent(g.Key, g.First().Name, g.Count(), waiting != null && g.Any(waiting)))
             .OrderBy(a => order.IndexOf(a.Agent) is var i && i >= 0 ? i : int.MaxValue)
             .ThenBy(a => a.Agent)
             .ToList();
@@ -39,6 +39,7 @@ public sealed record StripModel(IReadOnlyList<StripAgent> Agents, long AgentByte
         ? L.T("Açık ajan yok", "No agents running")
         : L.T($"{SessionCount} ajan oturumu, {L.Bytes(AgentBytes)} bellek", $"{SessionCount} agent sessions, {L.Bytes(AgentBytes)} memory")
           + (Level == MemoryLevel.Ok ? "" : L.T(", boş RAM az", ", free memory low"))
+          + (Agents.Any(a => a.Waiting) ? L.T(", onay bekleyen oturum var", ", a session waits for you") : "")
           + (Residues > 0 ? L.T($", {Residues} kalıntı adayı", $", {Residues} leftover candidates") : "")
           + (Degraded ? L.T(", tarama hatası", ", scan error") : "");
 }

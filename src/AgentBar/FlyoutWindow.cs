@@ -64,6 +64,9 @@ public sealed class FlyoutWindow : CardWindow
         bulk = Bulk.None;
         bulkSkip.Clear();
         bulkOutcome = null;
+        if (p == Page.Idle && watcher.Last is { } s0)
+            foreach (var s in PanelRows.BulkIdle(s0, watcher.IdleFor, watcher.HookFor).Where(s => !PanelRows.PreSelected(watcher.IdleFor(s.Key))))
+                bulkSkip.Add(s.Key);   // idle for under 30 min: listed, not ticked
         Render();
         Show();
         PlaceBeside();
@@ -183,7 +186,7 @@ public sealed class FlyoutWindow : CardWindow
             $"PID {s.RootPid} · started {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} ago · {s.Processes.Count} processes · CPU {PanelRows.Cpu(s.Cpu)}"), 11, Theme.Secondary)
             .With(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
         var tags = new WrapPanel();
-        foreach (var (text, sev) in PanelRows.Tags(s, watcher.IdleFor(s.Key))) tags.Children.Add(Chip(text, sev));
+        foreach (var (text, sev) in PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s))) tags.Children.Add(Chip(text, sev));
         sp.Children.Add(tags);
 
         if (planKey == s.Key && stage != Stage.None) { sp.Children.Add(ConfirmBlock()); return sp; }
@@ -196,6 +199,10 @@ public sealed class FlyoutWindow : CardWindow
             Render();
         }, Theme.Accent));
         var root = scan.All.FirstOrDefault(p => p.Id == s.Processes[0].Id);
+        buttons.Children.Add(Button(L.T("Öne getir", "Show"), () =>
+        {
+            if (!Native.FocusLauncher(scan, s.Processes[0].Id)) { outcome = L.T("Bu oturumun penceresi bulunamadı.", "No window found for this session."); Render(); }
+        }, Theme.Accent));
         buttons.Children.Add(Button(L.T("Oturumu kapat...", "Close session..."), () =>
         {
             if (root == null) return;
@@ -436,11 +443,16 @@ public sealed class FlyoutWindow : CardWindow
 
     void IdlePage(ScanResult scan, StackPanel into)
     {
-        var all = PanelRows.BulkIdle(scan, watcher.IdleFor);
+        var all = PanelRows.BulkIdle(scan, watcher.IdleFor, watcher.HookFor);
         var limit = PanelRows.Age(PanelRows.BulkIdleAfter);
-        into.Children.Add(Note(L.T($"Tüm ajanlarda en az {limit} CPU kullanmayan oturumlar. Kalmasını istediklerinin işaretini kaldır.",
-            $"Sessions of every agent with no CPU use for at least {limit}. Untick the ones to keep."), Theme.Tertiary, 11));
-        if (all.Count == 0 && bulk != Bulk.Done) { into.Children.Add(Note(L.T("Şu an uzun süredir boşta oturum yok.", "No long-idle sessions right now."))); return; }
+        into.Children.Add(Note(L.T($"Tüm ajanlarda 5 dk'dan uzun süredir CPU kullanmayan oturumlar. {limit}'dan uzun boşta olanlar işaretli gelir; kalmasını istediklerinin işaretini kaldır.",
+            $"Sessions of every agent with no CPU use for 5+ minutes. Those idle for over {limit} come ticked; untick the ones to keep."), Theme.Tertiary, 11));
+        if (all.Count == 0 && bulk != Bulk.Done)
+        {
+            into.Children.Add(Note(L.T("Şu an boşta oturum yok. Bir oturum 5 dk CPU kullanmayınca burada görünür (AgentBar o süre boyunca açık olmalı).",
+                "No idle sessions right now. A session shows up here after 5 minutes without CPU use (while AgentBar runs).")));
+            return;
+        }
         foreach (var s in all)
         {
             var on = !bulkSkip.Contains(s.Key);
@@ -531,6 +543,23 @@ public sealed class FlyoutWindow : CardWindow
 
     // MARK: details
 
+    /// A text box in a never-activated window: activates it while editing, saves when focus leaves.
+    TextBox EditBox(string text, Action<string> save)
+    {
+        var box = new TextBox
+        {
+            Text = text, Margin = new Thickness(12, 0, 12, 2), FontSize = 11.5,
+            Background = Theme.Fg(0.06), Foreground = Theme.Primary, BorderBrush = Theme.PanelBorder, Padding = new Thickness(4, 2, 4, 2),
+        };
+        box.PreviewMouseDown += (_, _) => { Native.Activate(this); box.Focus(); };
+        box.LostKeyboardFocus += (_, _) =>
+        {
+            save(box.Text);
+            try { watcher.Settings.Save(); } catch (Exception) { }
+        };
+        return box;
+    }
+
     void DetailsPage(StackPanel into)
     {
         into.Children.Add(Caps(L.T("Etkinlik", "Activity")).With(t => t.Margin = new Thickness(12, 4, 12, 4)));
@@ -540,6 +569,8 @@ public sealed class FlyoutWindow : CardWindow
             into.Children.Add(Theme.Text($"{e.AtUtc.ToLocalTime():dd.MM HH:mm}  {e.Image} {e.Pid}  {e.Result}", 11, e.Result == "Success" ? Theme.Secondary : Theme.Warn)
                 .With(t => { t.Margin = new Thickness(12, 1, 12, 1); t.ToolTip = e.Detail; t.TextTrimming = TextTrimming.CharacterEllipsis; }));
         var acts = new WrapPanel { Margin = new Thickness(6, 4, 6, 0) };
+        acts.Children.Add(Button(L.T("JSON aktar", "Export JSON"), () => { outcome = Export.Write(watcher, json: true); Render(); }, Theme.Accent));
+        acts.Children.Add(Button(L.T("CSV aktar", "Export CSV"), () => { outcome = Export.Write(watcher, json: false); Render(); }, Theme.Accent));
         acts.Children.Add(Button(L.T("Kayıt klasörü", "Log folder"), () =>
         {
             System.IO.Directory.CreateDirectory(AppData.Dir);
@@ -589,6 +620,37 @@ public sealed class FlyoutWindow : CardWindow
             try { watcher.Settings.Save(); } catch (Exception) { }
         };
         into.Children.Add(box);
+
+        into.Children.Add(Theme.Text(L.T("Kendi ajanların (imaj=Ad, virgülle; ör. aider.exe=Aider):", "Your own agents (image=Name, comma separated; e.g. aider.exe=Aider):"), 11, Theme.Secondary)
+            .With(t => { t.Margin = new Thickness(12, 6, 12, 2); t.TextWrapping = TextWrapping.Wrap; }));
+        into.Children.Add(EditBox(string.Join(", ", watcher.Settings.CustomAgents ?? []), text =>
+            watcher.Settings = watcher.Settings with { CustomAgents = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList() }));
+
+        var wsl = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
+        wsl.Children.Add(Theme.Text(L.T("WSL içindeki ajanları göster", "Show agents inside WSL"), 11.5, Theme.Primary));
+        wsl.Children.Add(PanelWindow.Switch(watcher.Settings.Wsl, on =>
+        {
+            watcher.Settings = watcher.Settings with { Wsl = on };
+            try { watcher.Settings.Save(); } catch (Exception) { }
+            watcher.ScanNow();
+            Render();
+        }));
+        into.Children.Add(wsl);
+        into.Children.Add(Note(L.T("Yalnız çalışan dağıtımlara bakar, kapalı olanı başlatmaz. Salt okunur.", "Only running distributions; never starts one. Read only."), Theme.Tertiary, 10.5));
+
+        into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
+        into.Children.Add(Caps("Claude Code hook").With(t => t.Margin = new Thickness(12, 2, 12, 2)));
+        var installed = HookInstaller.Installed();
+        into.Children.Add(Note(installed
+            ? L.T("Kurulu: onay bekleyen oturumlar ve proje klasörü görünür.", "Installed: waiting sessions and project folders show up.")
+            : L.T("Kurulursa Claude Code onay beklediğinde haber verir ve proje klasörünü gösterir. ~/.claude/settings.json yedeklenir, mevcut hook'ların korunur.",
+                "Tells you when Claude Code waits for you and shows its project folder. ~/.claude/settings.json is backed up; your hooks stay."), Theme.Secondary, 11));
+        var hookBtn = installed
+            ? Button(L.T("Hook'u kaldır", "Remove hook"), () => { outcome = HookInstaller.Uninstall(); Render(); }, Theme.Accent)
+            : Button(L.T("Hook'u kur", "Install hook"), () => { outcome = HookInstaller.Install(Environment.ProcessPath ?? "AgentBar.exe"); Render(); }, Theme.Accent);
+        hookBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        hookBtn.Margin = new Thickness(6, 0, 0, 0);
+        into.Children.Add(hookBtn);
 
         into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 6, 0, 4)));
         into.Children.Add(Caps(L.T("Hakkında", "About")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));

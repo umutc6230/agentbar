@@ -1,0 +1,106 @@
+using System.Text.Json.Nodes;
+
+namespace AgentBar.Tests;
+
+public class P1Tests : IDisposable
+{
+    readonly string dir = Path.Combine(Path.GetTempPath(), "agentbar-p1-" + Guid.NewGuid().ToString("N"));
+
+    public P1Tests() => Directory.CreateDirectory(dir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(dir, true); } catch (Exception) { }
+    }
+
+    static SessionView S(double cpu = 0) => new("k", "claude-code", "Claude Code", AgentKind.Agent, false, 1, DateTime.UtcNow, null, cpu, 1 << 20, 0, [], []);
+
+    [Fact]
+    public void NotificationMeansWaitingAndBeatsEverythingElse()
+    {
+        var waiting = new HookState("Notification", @"C:\work\agentbar", DateTime.UtcNow);
+        Assert.Equal(SessionState.Waiting, PanelRows.State(S(cpu: 30), TimeSpan.FromHours(1), waiting));
+        var tags = PanelRows.Tags(S(), TimeSpan.FromHours(1), waiting, sameProject: 2);
+        Assert.Equal(Severity.Danger, tags[0].Sev);
+        Assert.Contains(tags, t => t.Text.Contains("agentbar"));
+        Assert.Contains(tags, t => t.Sev == Severity.Warn && t.Text.Contains('2'));
+        Assert.Equal(SessionState.Idle, PanelRows.State(S(), TimeSpan.FromHours(1), waiting with { Event = "Stop" }));
+    }
+
+    [Fact]
+    public void InstallerKeepsOtherHooksAndRemovesOnlyOurs()
+    {
+        var path = Path.Combine(dir, "settings.json");
+        File.WriteAllText(path, """
+            {
+              // the user's own settings
+              "model": "opus",
+              "statusLine": { "type": "command", "command": "LimitBar.exe --statusline" },
+              "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "my-hook.cmd" } ] } ],
+                         "Notification": [ { "hooks": [ { "type": "command", "command": "notify.cmd" } ] } ] }
+            }
+            """);
+        HookInstaller.Install(@"C:\Apps\AgentBar.exe", path);
+        HookInstaller.Install(@"C:\Apps\AgentBar.exe", path);   // twice: no duplicates
+        var root = JsonNode.Parse(File.ReadAllText(path))!;
+        Assert.Equal("opus", root["model"]!.GetValue<string>());
+        Assert.Contains("LimitBar", root["statusLine"]!.ToJsonString());
+        Assert.Equal(2, root["hooks"]!["Notification"]!.AsArray().Count);
+        Assert.Single(root["hooks"]!["Stop"]!.AsArray().Where(x => x!.ToJsonString().Contains("AgentBar")));
+        Assert.Null(root["hooks"]!["PreToolUse"]);   // never on every tool call
+        Assert.True(HookInstaller.Installed(path));
+        Assert.True(File.Exists(path + ".agentbar.bak"));
+
+        HookInstaller.Uninstall(path);
+        root = JsonNode.Parse(File.ReadAllText(path))!;
+        Assert.False(HookInstaller.Installed(path));
+        Assert.Contains("notify.cmd", root["hooks"]!["Notification"]!.ToJsonString());
+        Assert.Contains("my-hook.cmd", root["hooks"]!["Stop"]!.ToJsonString());
+        Assert.Null(root["hooks"]!["PreToolUse"]);
+    }
+
+    [Fact]
+    public void BrokenSettingsAreLeftAlone()
+    {
+        var path = Path.Combine(dir, "settings.json");
+        File.WriteAllText(path, "{ not json");
+        var msg = HookInstaller.Install(@"C:\Apps\AgentBar.exe", path);
+        Assert.Equal("{ not json", File.ReadAllText(path));
+        Assert.False(string.IsNullOrEmpty(msg));
+    }
+
+    [Fact]
+    public void HookReceiverNeverThrowsOnGarbage()
+    {
+        Assert.Equal(0, Hooks.Receive(new StringReader("not json")));
+        Assert.Equal(0, Hooks.Receive(new StringReader("""{"hook_event_name":"Something"}""")));
+        // a real event but no claude.exe above the test runner: nothing written, no error
+        Assert.Equal(0, Hooks.Receive(new StringReader("""{"hook_event_name":"Notification","cwd":"C:\\x","message":"secret prompt text"}""")));
+    }
+
+    [Fact]
+    public void WslPsLinesBecomeAgents()
+    {
+        var ps = """
+              1   1200 /sbin/init
+            412 512000 node /home/u/.npm-global/lib/node_modules/@anthropic-ai/claude-code/cli.js --resume x
+            520 204800 /home/u/.local/bin/claude
+            600   4096 vim notes-about-claude.md
+            700 102400 /usr/local/bin/ollama serve
+            800   2048 ps -eo pid=,rss=,args=
+            """;
+        var found = Wsl.Parse("Ubuntu", ps).ToList();
+        Assert.Equal([412, 520, 700], found.Select(a => a.Pid).Order());
+        Assert.Equal(204800L * 1024, found.Single(a => a.Pid == 520).RssBytes);
+        Assert.DoesNotContain(found, a => a.Pid == 600);   // a word in an argument is not an agent
+    }
+
+    [Fact]
+    public void CustomAgentRulesBecomeSignatures()
+    {
+        var s = Settings.Default with { CustomAgents = ["aider.exe=Aider", "broken", "x=NoExe", "goose.exe = Goose "] };
+        var custom = s.Signatures().Where(x => x.Id.StartsWith("custom:")).ToList();
+        Assert.Equal(["Aider", "Goose"], custom.Select(c => c.Name));
+        Assert.Equal("claude-code", s.Signatures()[2].Id);   // built-ins first, never overridden
+    }
+}

@@ -5,7 +5,9 @@ using System.Windows.Threading;
 namespace AgentBar;
 
 /// settings.json: what the user changed. Hard guards are not here: they cannot be relaxed.
-public sealed record Settings(List<string> ProtectedImages, bool Notifications)
+/// <param name="CustomAgents">The user's own agents as "image.exe=Name" (matched by file name only).</param>
+/// <param name="Wsl">Look inside running WSL distributions (off by default; starts no distribution).</param>
+public sealed record Settings(List<string> ProtectedImages, bool Notifications, List<string>? CustomAgents = null, bool Wsl = false)
 {
     static string FilePath => Path.Combine(AppData.Dir, "settings.json");
 
@@ -16,6 +18,15 @@ public sealed record Settings(List<string> ProtectedImages, bool Notifications)
     }
 
     public static readonly Settings Default = new([], true);
+
+    /// Built-in signatures plus the user's own "image.exe=Name" rules (never able to override a built-in).
+    public IReadOnlyList<Signature> Signatures()
+    {
+        var custom = (CustomAgents ?? []).Select(r => r.Split('=', 2, StringSplitOptions.TrimEntries))
+            .Where(p => p.Length == 2 && p[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && p[1].Length > 0)
+            .Select(p => new Signature("custom:" + p[0].ToLowerInvariant(), p[1], AgentKind.Agent, [p[0]]));
+        return [.. Agents.Builtin, .. custom];
+    }
 
     public void Save() => AppData.WriteAtomic(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
 }
@@ -59,11 +70,31 @@ public sealed class Watcher
     readonly ResidueTracker residues = new();
     SavedState state = SavedState.Load();
     DateTime lastSave = DateTime.MinValue;
-    readonly Dictionary<string, (DateTime FirstSeen, DateTime LastActive, long Peak)> activity = [];
+    // LastActive: when CPU use was last seen; null = not seen active since AgentBar started watching it
+    readonly Dictionary<string, (DateTime FirstSeen, DateTime? LastActive, long Peak)> activity = [];
     readonly DateTime startedUtc = DateTime.UtcNow;
 
     public ScanResult? Last { get; private set; }
     public IReadOnlyList<ResidueCandidate> Residues { get; private set; } = [];
+    public IReadOnlyDictionary<ProcId, HookState> HookStates { get; private set; } = new Dictionary<ProcId, HookState>();
+    public IReadOnlyList<WslAgent> WslAgents { get; private set; } = [];
+    DateTime lastWsl = DateTime.MinValue;
+
+    /// What Claude Code's hook last said about this session, if hooks are installed.
+    /// A "Notification" stops counting as waiting once the session uses CPU again (the user answered); that saves
+    /// a hook on every tool call.
+    public HookState? HookFor(SessionView s)
+    {
+        if (s.Processes.Count == 0 || !HookStates.TryGetValue(s.Processes[0].Id, out var h)) return null;
+        if (h.InputRequired && activity.TryGetValue(s.Key, out var a) && a.LastActive > h.AtUtc.AddSeconds(5))
+            return h with { Event = "Resumed" };
+        return h;
+    }
+
+    /// How many live sessions work in this session's folder (from hooks); 0 when unknown.
+    public int SameProject(SessionView s) => HookFor(s)?.Cwd is { } cwd && Last != null
+        ? Last.Sessions.Count(o => HookFor(o)?.Cwd is { } c && string.Equals(c.TrimEnd('\\', '/'), cwd.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+        : 0;
     public string? Error { get; private set; }
     public DateTime? LastOkUtc { get; private set; }
     public Settings Settings { get; set; } = Settings.Load();
@@ -84,12 +115,13 @@ public sealed class Watcher
     public void ScanNow() => wait.Cancel();
 
     /// A fresh scan on the calling thread, for re-checking right before an action.
-    public ScanResult ScanBlocking() => Scanner.Run(cpu: new CpuSampler(), sessionPeaks: state.SessionPeaks);
+    public ScanResult ScanBlocking() => Scanner.Run(Settings.Signatures(), cpu: new CpuSampler(), sessionPeaks: state.SessionPeaks);
 
     /// How long the session has used under 0.5 % CPU; null until it has been watched for a while.
     public TimeSpan? IdleFor(string key) =>
-        activity.TryGetValue(key, out var a) && (DateTime.UtcNow - startedUtc > TimeSpan.FromMinutes(1) || a.FirstSeen < startedUtc)
-            ? DateTime.UtcNow - a.LastActive
+        // never seen active: say nothing for the first 2 minutes, then count from when we started watching
+        activity.TryGetValue(key, out var a) && (a.LastActive != null || DateTime.UtcNow - a.FirstSeen > TimeSpan.FromMinutes(2))
+            ? DateTime.UtcNow - (a.LastActive ?? a.FirstSeen)
             : null;
 
     async Task Loop()
@@ -99,11 +131,20 @@ public sealed class Watcher
         {
             ScanResult? result = null;
             IReadOnlyList<ResidueCandidate>? found = null;
+            Dictionary<ProcId, HookState>? hooks = null;
+            IReadOnlyList<WslAgent>? wsl = null;
             string? error = null;
             try
             {
-                result = Scanner.Run(cpu: cpu, sessionPeaks: state.SessionPeaks);
+                result = Scanner.Run(Settings.Signatures(), cpu: cpu, sessionPeaks: state.SessionPeaks);
                 found = residues.Update(result, DateTime.UtcNow, Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase));
+                hooks = Hooks.Read(result.All);
+                if (Settings.Wsl && DateTime.UtcNow - lastWsl > TimeSpan.FromSeconds(30))
+                {
+                    lastWsl = DateTime.UtcNow;
+                    wsl = Wsl.Scan();
+                }
+                else if (!Settings.Wsl) wsl = [];
             }
             catch (Exception e)
             {
@@ -116,6 +157,8 @@ public sealed class Watcher
                     Track(result);
                     Last = result;
                     Residues = found ?? [];
+                    HookStates = hooks ?? HookStates;
+                    WslAgents = wsl ?? WslAgents;
                     LastOkUtc = result.AtUtc;
                 }
                 Error = error;
@@ -134,9 +177,9 @@ public sealed class Watcher
         {
             // a session known from before a restart keeps its last-active time (FirstSeen marks it as restored)
             var a = activity.TryGetValue(s.Key, out var x) ? x
-                : state.LastActive?.TryGetValue(s.Key, out var saved) == true && saved <= now ? (FirstSeen: startedUtc.AddTicks(-1), LastActive: saved, Peak: 0L)
-                : (FirstSeen: now, LastActive: now, Peak: 0L);
-            if (s.Cpu is null or > ActiveCpu) a.LastActive = now;
+                : state.LastActive?.TryGetValue(s.Key, out var saved) == true && saved <= now ? (FirstSeen: startedUtc.AddTicks(-1), LastActive: (DateTime?)saved, Peak: 0L)
+                : (FirstSeen: now, LastActive: (DateTime?)null, Peak: 0L);
+            if (s.Cpu > ActiveCpu) a.LastActive = now;   // unknown CPU (first sample) is not activity
             a.Peak = Math.Max(a.Peak, s.PrivateBytes);
             activity[s.Key] = a;
         }
@@ -149,7 +192,7 @@ public sealed class Watcher
         if (now - lastSave > TimeSpan.FromMinutes(1))
         {
             lastSave = now;
-            state = state with { LastActive = activity.ToDictionary(kv => kv.Key, kv => kv.Value.LastActive) };
+            state = state with { LastActive = activity.Where(kv => kv.Value.LastActive != null).ToDictionary(kv => kv.Key, kv => kv.Value.LastActive!.Value) };
             state.Save();
         }
     }

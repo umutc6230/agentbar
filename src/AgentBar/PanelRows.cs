@@ -3,7 +3,7 @@ namespace AgentBar;
 /// Text and ordering for the panel, kept out of WPF so it can be tested.
 public enum Severity { Info, Warn, Danger }
 
-public enum SessionState { Watching, Working, Idle }
+public enum SessionState { Watching, Working, Idle, Waiting }
 
 public static class PanelRows
 {
@@ -11,36 +11,45 @@ public static class PanelRows
     public static readonly TimeSpan BulkIdleAfter = TimeSpan.FromMinutes(30);
 
     /// Working: used CPU in the last 2 minutes. Idle: none for 5+ minutes. Watching: not enough history yet.
-    public static SessionState State(SessionView s, TimeSpan? idle) =>
-        s.Cpu > 2 || idle < TimeSpan.FromMinutes(2) ? SessionState.Working
+    /// Waiting: Claude Code's hook says it waits for the user (a permission or input prompt).
+    public static SessionState State(SessionView s, TimeSpan? idle, HookState? hook = null) =>
+        hook?.InputRequired == true ? SessionState.Waiting
+        : s.Cpu > 2 || idle < TimeSpan.FromMinutes(2) ? SessionState.Working
         : idle is { } i && i >= IdleAfter ? SessionState.Idle
         : SessionState.Watching;
 
-    public static (string Text, Severity Sev) StateChip(SessionView s, TimeSpan? idle) => State(s, idle) switch
+    public static (string Text, Severity Sev) StateChip(SessionView s, TimeSpan? idle, HookState? hook = null) => State(s, idle, hook) switch
     {
+        SessionState.Waiting => (L.T("⏳ Onay bekliyor", "⏳ Waiting for you"), Severity.Danger),
         SessionState.Working => (L.T("● Çalışıyor", "● Working"), Severity.Danger),
         SessionState.Idle => (L.T($"○ Boşta · {Age(idle!.Value)}", $"○ Idle · {Age(idle!.Value)}"), Severity.Info),
         _ => (L.T("İzleniyor...", "Watching..."), Severity.Info),
     };
 
-    /// Sessions the bulk close offers: idle for 30+ minutes, agents only (never services).
-    public static List<SessionView> BulkIdle(ScanResult scan, Func<string, TimeSpan?> idleFor) =>
-        scan.Sessions.Where(s => s.Kind == AgentKind.Agent && idleFor(s.Key) is { } i && i >= BulkIdleAfter && State(s, i) == SessionState.Idle)
+    public static bool PreSelected(TimeSpan? idle) => idle >= BulkIdleAfter;
+
+    /// Sessions the bulk close lists: idle (5+ min) agents, never services or sessions waiting for the user.
+    /// Those idle for 30+ minutes come pre-selected; see <see cref="PreSelected"/>.
+    public static List<SessionView> BulkIdle(ScanResult scan, Func<string, TimeSpan?> idleFor, Func<SessionView, HookState?>? hook = null) =>
+        scan.Sessions.Where(s => s.Kind == AgentKind.Agent && idleFor(s.Key) is { } i && State(s, i) == SessionState.Idle
+                && hook?.Invoke(s)?.InputRequired != true)
             .OrderByDescending(s => idleFor(s.Key)).ToList();
 
     /// Risk tags for one live session, worst first, so the user can judge before closing it.
-    public static List<(string Text, Severity Sev)> Tags(SessionView s, TimeSpan? idle)
+    public static List<(string Text, Severity Sev)> Tags(SessionView s, TimeSpan? idle, HookState? hook = null, int sameProject = 0)
     {
         var tags = new List<(string, Severity)>();
-        var busy = State(s, idle) == SessionState.Working;
-        tags.Add(StateChip(s, idle));
-        if (busy) tags.Add((L.T("Kaydedilmemiş iş olabilir", "May have unsaved work"), Severity.Danger));
+        var state = State(s, idle, hook);
+        tags.Add(StateChip(s, idle, hook));
+        if (state is SessionState.Working or SessionState.Waiting) tags.Add((L.T("Kaydedilmemiş iş olabilir", "May have unsaved work"), Severity.Danger));
+        if (sameProject > 1) tags.Add((L.T($"Aynı projede {sameProject} oturum", $"{sameProject} sessions in one project"), Severity.Warn));
         if (s.Ports.Any(p => p.Class != AddressClass.Loopback)) tags.Add((L.T("Ağa açık port", "Port open to the network"), Severity.Warn));
         if (s.Processes.Any(p => p.Shared)) tags.Add((L.T("Paylaşılan süreç", "Shared process"), Severity.Warn));
         if (s.PrivateBytes >= 3L << 29) tags.Add((L.T("Yüksek RAM", "High memory"), Severity.Warn));
         if (s.ImageOnly) tags.Add((L.T("Zayıf kanıt", "Weak evidence"), Severity.Warn));
         foreach (var p in s.Ports.Where(p => p.Proto == "tcp" && p.Class == AddressClass.Loopback).Take(3))
             tags.Add(($":{p.Port}", Severity.Info));
+        if (hook?.Project is { } project) tags.Add(("📁 " + project, Severity.Info));
         return tags;
     }
 

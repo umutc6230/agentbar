@@ -60,7 +60,10 @@ public sealed class StripWindow : System.Windows.Window
         toast.Clicked = () => { ShowPanel(pin: true); Panel.Flyout.Open(FlyoutWindow.Page.Residues, null); };
         watcher.Changed += () =>
         {
-            if (watcher.Settings.Notifications && !Panel.IsVisible && IsVisible) toast.Offer(watcher.Residues, StripRect());
+            if (!watcher.Settings.Notifications || Panel.IsVisible || !IsVisible || watcher.Last == null) return;
+            var waiting = watcher.Last.Sessions.Where(s => watcher.HookFor(s)?.InputRequired == true)
+                .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
+            if (!toast.OfferWaiting(waiting, StripRect())) toast.Offer(watcher.Residues, StripRect());
         };
         SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { Theme.Reload(); Render(); Panel.Render(); });
     }
@@ -149,7 +152,7 @@ public sealed class StripWindow : System.Windows.Window
 
     void Render()
     {
-        var model = StripModel.From(watcher.Last, watcher.Error != null, watcher.Residues.Count(r => r.Score >= 40));
+        var model = StripModel.From(watcher.Last, watcher.Error != null, watcher.Residues.Count(r => r.Score >= 40), s => watcher.HookFor(s)?.InputRequired == true);
         System.Windows.Automation.AutomationProperties.SetName(item, model.Describe());
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
@@ -172,7 +175,15 @@ public sealed class StripWindow : System.Windows.Window
                     Orientation = Orientation.Horizontal, Margin = new Thickness(i > 0 ? 7 : 0, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                 };
-                cell.Children.Add(Marks.Image(a.Agent, a.Name, 13, Theme.Primary));
+                var mark = new Grid();
+                mark.Children.Add(Marks.Image(a.Agent, a.Name, 13, Theme.Primary));
+                if (a.Waiting)
+                    mark.Children.Add(new System.Windows.Shapes.Ellipse
+                    {
+                        Width = 6, Height = 6, Fill = Theme.Warn, HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -2, -3, 0),
+                    });
+                cell.Children.Add(mark);
                 if (a.Sessions > 1)
                     cell.Children.Add(Theme.Text(a.Sessions.ToString(), 9, Theme.Secondary, FontWeights.SemiBold)
                         .With(t => { t.Margin = new Thickness(1.5, 0, 0, 6); t.VerticalAlignment = VerticalAlignment.Center; }));

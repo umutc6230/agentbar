@@ -108,6 +108,10 @@ public class TagTests
             ["busy"] = TimeSpan.FromHours(2), ["ollama"] = TimeSpan.FromHours(5),
         };
         var list = PanelRows.BulkIdle(scan, k => idle.TryGetValue(k, out var v) ? v : null);
-        Assert.Equal(["older", "old"], list.Select(s => s.Key));   // longest idle first; never services, busy or unknown
+        Assert.Equal(["older", "old", "recent"], list.Select(s => s.Key));   // longest idle first; never services, busy or unknown
+        Assert.Equal([true, true, false], list.Select(s => PanelRows.PreSelected(idle[s.Key])));   // only 30+ min come ticked
+        var waiting = PanelRows.BulkIdle(scan, k => idle.TryGetValue(k, out var v) ? v : null,
+            s => s.Key == "old" ? new HookState("Notification", null, DateTime.UtcNow) : null);
+        Assert.DoesNotContain(waiting, s => s.Key == "old");   // never close a session that waits for an answer
     }
 }

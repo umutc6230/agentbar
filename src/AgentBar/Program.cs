@@ -24,6 +24,7 @@ public static class Program
 
           AgentBar.exe             start the taskbar strip (one instance per user)
           AgentBar.exe --probe     scan once and print agent sessions, processes, memory and ports as JSON
+          AgentBar.exe --hook      Claude Code hook receiver (installed from the panel; reads the hook JSON on stdin)
           AgentBar.exe --version
           AgentBar.exe --help
 
@@ -36,6 +37,7 @@ public static class Program
     public static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "--ctrl-c") return Actions.CtrlCHelper(args);
+        if (args.Length > 0 && args[0] == "--hook") return Hooks.Receive(Console.In);
         if (args.Contains("--probe"))
         {
             Out().WriteLine(ToJson(Scanner.Run()));

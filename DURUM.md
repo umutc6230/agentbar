@@ -94,8 +94,17 @@ M0 (AB-001..008) bitti; M1'den AB-009 serit bitti. Ekran yakalama betigi scratch
 yalniz serit dikdortgeni, PowerShell'de FindWindowEx'e $null gecmez, EnumWindows kullan).
 
 ## Siradaki adim
-- Kullanici geri bildirimi; acik tema + dikey gorev cubugu ekran goruntusu; v0.1.0 etiketi (CI fatura
-  duzelince release olusur). Calisan surec: kurulu AgentBar.exe acik.
+- [x] P1 (kullanici 2026-11-30, test 111/111, kuruldu): Hooks.cs (`--hook` -> events\<pid>-<ctime>.json,
+  yalniz Notification/UserPromptSubmit/Stop/SessionEnd: her arac cagrisinda exe baslatmamak icin; "onay
+  bekliyor" CPU geri gelince kalkar), HookInstaller (Ayrintilar > Hook'u kur/kaldir, yedek .agentbar.bak),
+  seritte turuncu nokta + bildirim, proje etiketi, ayni projede N oturum uyarisi, JSON/CSV disa aktar
+  (Belgeler\AgentBar), kullanici ajan kurallari (imaj=Ad), "One getir", WSL (istege bagli, salt okunur).
+  Bostaki oturumlari kapat satiri artik hep gorunur; 5+ dk bostakiler listelenir, 30+ dk isaretli gelir.
+  Aktiflik yalniz gercek CPU ile isaretlenir (acilista herkes "calisiyor" gorunme hatasi duzeldi).
+  DOGRULANMADI: hook uctan uca (kullanicinin settings.json'una kurulmadi; kullanici Ayrintilar'dan kurar),
+  WSL (makinede calisan dagitim denenmedi), "One getir" elle.
+  Kapsam disi: Codex/OpenCode olaylari, GPU, managed launch/Job Object, uyku engelleme, dosya temizligi.
+- Calisan surec: kurulu AgentBar.exe acik; derlemeden once Stop-Process -Name AgentBar.
 
 ## Acik sorunlar
 - GitHub Actions calismiyor: hesap odemesi/harcama limiti (job hic baslamiyor). Kullanici Billing'den duzeltecek.
