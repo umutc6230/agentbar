@@ -19,12 +19,41 @@ The strip sits on the taskbar, just left of the notification area (or of [LimitB
 | `11G` | memory of all agent sessions (private bytes, each process once) |
 | amber / red number | free RAM is below 2 x / below the reserve (max of 1.5 GB and 15 % of RAM) |
 | amber ring + number | leftover candidates: processes that outlived their agent session |
+| amber dot on a mark | a Claude Code session waits for you (needs the hook, see below) |
 | `!` | the last scan failed; numbers are from the one before |
 
-Hover for the panel, click to pin it, click elsewhere to close. The panel shows RAM / CPU / commit, one row per
-agent, leftovers and shared services. A row opens a side card: every session with what started it
-(TermFlow, Claude desktop, Terminal...), its process tree, **risk tags** (working / may have unsaved work,
-port open to the network, shared process, high memory, idle time) and **Close session**.
+Hover for the panel, click to pin it, click elsewhere to close. The panel is compact: RAM / CPU / commit on one
+line, one row per agent ("Claude Code ×7 · 1 working · 6 idle"), then leftovers, **Close idle sessions**,
+services and WSL. A row opens a side card next to the panel.
+
+## Features
+
+- **Sessions.** Every agent session with what started it (TermFlow, Claude desktop, Terminal, VS Code...), its
+  PID, age, process tree, CPU, memory and **Show** (brings that window to the front).
+- **State and risk tags.** `● Working` (CPU in the last 2 min), `○ Idle · 2 h` (no CPU for 5+ min),
+  `⏳ Waiting for you`, plus: may have unsaved work, port open to the network, shared process, high memory,
+  GPU / VRAM, weak evidence, project folder, several sessions in one project.
+- **Close idle sessions.** One list for every agent: sessions idle for 5+ minutes, those idle for 30+ come
+  ticked. Untick what to keep, confirm once; each one is checked again right before it closes and the result
+  says what was skipped and why. Sessions waiting for you are never listed.
+- **Leftovers.** Processes still alive 60 s after their agent session ended (a dev server, a headless browser),
+  with a relation score and the reasons behind it.
+- **Services and ports.** Ollama, an OpenCode server and every listening port of agents and services, with
+  local-only / network marks. A service or a port's process can be closed when you pick it on purpose.
+- **Claude Code hook (optional).** Details > Install hook, or `AgentBar.exe --install-hook`. Adds four entries
+  to `~/.claude/settings.json` (Notification, UserPromptSubmit, Stop, SessionEnd), keeps your own hooks and
+  writes a `.agentbar.bak` backup. Never on every tool call, so it does not slow Claude down. Remove with
+  Details > Remove hook or `--uninstall-hook`.
+- **GPU.** Per-process GPU % and dedicated VRAM from the counters Task Manager uses.
+- **Stay awake (optional).** Blocks sleep only while an agent is working; released when it stops or AgentBar quits.
+- **Your own agents.** Details > Settings: `aider.exe=Aider, goose.exe=Goose`. Built-in agents cannot be overridden.
+- **WSL (optional).** Agents inside running distributions, read only; a stopped distribution is never started.
+- **Export.** JSON or CSV of the current sessions and the action log to `Documents\AgentBar` (no command lines).
+- Light and dark taskbar themes; Turkish or English by the Windows display language.
+
+Agents recognised out of the box: Claude Code (npm, native installer, the copy the Claude desktop app runs),
+Codex (npm and the desktop app), OpenCode, Gemini CLI, Antigravity `agy`, Grok Build, and Ollama / OpenCode
+server as shared services.
 
 ## Closing things safely
 
@@ -59,12 +88,14 @@ dotnet publish src/AgentBar -c Release -r win-x64 --self-contained false -p:Publ
 
 No network requests, no telemetry, no admin rights. Command lines are read only to recognise agents and are
 never stored, logged or printed; environment variables, credentials, prompts and source code are never read.
-Stored: `settings.json`, `state.json` (peak memory of past sessions, for the capacity estimate) and the audit
-log, all in `%LOCALAPPDATA%\agentbar`.
+Stored, all in `%LOCALAPPDATA%\agentbar`: `settings.json`, `state.json` (peak memory of past sessions and
+when each live session last used CPU), the audit log and, with the hook, one small file per Claude Code session
+in `events\` (event name, working folder, time; never prompts or tool input).
 
 ## Uninstall
 
-Turn off Launch at login, quit AgentBar (panel > Quit), then delete `%LOCALAPPDATA%\Programs\AgentBar` and
+Remove the hook (Details > Remove hook, or `AgentBar.exe --uninstall-hook`), turn off Launch at login, quit
+AgentBar (panel > Quit), then delete `%LOCALAPPDATA%\Programs\AgentBar` and
 `%LOCALAPPDATA%\agentbar`.
 
 ## Scanner output (--probe)
