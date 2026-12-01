@@ -195,13 +195,15 @@ public sealed class PanelWindow : CardWindow
     FrameworkElement Body()
     {
         var col = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
-        col.Children.Add(Header());
+        var header = new StackPanel();
+        header.Children.Add(Header());
+        header.Children.Add(Hairline());
         var scan = watcher.Last;
-        col.Children.Add(Hairline());
         if (scan == null)
         {
             col.Children.Add(Theme.Text(L.T("İlk tarama yapılıyor...", "Scanning..."), 12, Theme.Secondary).With(t => t.Margin = new Thickness(12, 8, 12, 8)));
-            return col;
+            header.Children.Add(col);
+            return header;
         }
         col.Children.Add(SystemBlock(scan));
 
@@ -252,6 +254,8 @@ public sealed class PanelWindow : CardWindow
         }
         col.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 0)));
         var frame = new DockPanel();
+        DockPanel.SetDock(header, Dock.Top);
+        frame.Children.Add(header);
         var footer = Footer();
         DockPanel.SetDock(footer, Dock.Bottom);
         frame.Children.Add(footer);
@@ -260,6 +264,7 @@ public sealed class PanelWindow : CardWindow
             Content = col, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             MaxHeight = Math.Max(60, CurrentWorkArea.Height - 100),
         };
+        Theme.StyleScrolling(bodyScroll);
         frame.Children.Add(bodyScroll);
         return frame;
     }

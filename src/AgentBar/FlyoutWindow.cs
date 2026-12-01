@@ -189,6 +189,7 @@ public sealed class FlyoutWindow : CardWindow
             MaxHeight = Math.Max(60, panel.CurrentWorkArea.Height - 140),
             Height = page == Page.Details ? Math.Clamp(panel.CurrentWorkArea.Height - 140, 60, 460) : double.NaN,
         };
+        Theme.StyleScrolling(pageScroll);
         col.Children.Add(pageScroll);
         return col;
     }
@@ -761,6 +762,7 @@ public sealed class FlyoutWindow : CardWindow
                 scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta / 3.0);
                 e.Handled = true;   // keep the outer card from taking the wheel
             };
+            Theme.StyleScrolling(scroll);
             into.Children.Add(scroll);
         }
         if (key != null && chosen != null)

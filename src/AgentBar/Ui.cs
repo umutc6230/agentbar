@@ -3,9 +3,11 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
 using Microsoft.Win32;
+using ScrollTrack = System.Windows.Controls.Primitives.Track;
 using WpfPath = System.Windows.Shapes.Path;
 
 namespace AgentBar;
@@ -40,6 +42,64 @@ public static class Theme
     public static Brush PanelBackground => Solid(Light ? Color.FromArgb(0xF0, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xF0, 0x24, 0x24, 0x27));
     public static Brush PanelBorder => Light ? Fg(0.14) : Fg(0.22);
 
+    internal static void StyleScrolling(ScrollViewer viewer)
+    {
+        viewer.Loaded += (_, _) =>
+        {
+            if (!SystemParameters.HighContrast &&
+                viewer.Template.FindName("PART_VerticalScrollBar", viewer) is ScrollBar bar)
+            {
+                bar.Style = ScrollBarStyle();
+                bar.Width = 10;
+                bar.MinWidth = 0;
+            }
+        };
+    }
+
+    static Style ScrollBarStyle()
+    {
+        var track = new FrameworkElementFactory(typeof(ScrollTrack), "PART_Track");
+        track.SetValue(ScrollTrack.IsDirectionReversedProperty, true);
+        track.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler(InitializeScrollTrack));
+        var template = new ControlTemplate(typeof(ScrollBar)) { VisualTree = track };
+        var style = new Style(typeof(ScrollBar));
+        style.Setters.Add(new Setter(Control.TemplateProperty, template));
+        return style;
+    }
+
+    static void InitializeScrollTrack(object sender, RoutedEventArgs e)
+    {
+        var track = (ScrollTrack)sender;
+        if (track.Thumb != null) return;
+        track.Thumb = new Thumb
+        {
+            Template = new ControlTemplate(typeof(Thumb))
+            {
+                VisualTree = BorderVisual(Theme.Fg(0.32), new Thickness(2, 1, 2, 1), 3),
+            },
+        };
+        track.DecreaseRepeatButton = PageButton(ScrollBar.PageUpCommand);
+        track.IncreaseRepeatButton = PageButton(ScrollBar.PageDownCommand);
+    }
+
+    static RepeatButton PageButton(System.Windows.Input.RoutedCommand command) => new()
+    {
+        Command = command,
+        Focusable = false,
+        Template = new ControlTemplate(typeof(RepeatButton))
+        {
+            VisualTree = BorderVisual(Brushes.Transparent, new Thickness(), 0),
+        },
+    };
+
+    static FrameworkElementFactory BorderVisual(Brush fill, Thickness margin, double radius)
+    {
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.BackgroundProperty, fill);
+        border.SetValue(FrameworkElement.MarginProperty, margin);
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
+        return border;
+    }
     public static readonly FontFamily Font = new("Segoe UI Variable Text, Segoe UI");
 
     static Brush Solid(Color c)
