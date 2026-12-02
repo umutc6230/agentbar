@@ -181,6 +181,41 @@ public class P1Tests : IDisposable
     }
 
     [Fact]
+    public void SecurityInspectCachesByProcIdAndPrunesExitedProcesses()
+    {
+        var me = Processes.Snapshot().Single(p => p.Pid == Environment.ProcessId);
+        var first = Security.Inspect(me);
+        var second = Security.Inspect(me);
+        Assert.Equal(first, second);
+        Assert.True(Security.CachedCount >= 1);
+
+        var fake = me with { Pid = -999999, CreateTime = 123456789 };
+        _ = Security.Inspect(fake);
+        var beforePrune = Security.CachedCount;
+        Security.Prune([me]);
+        Assert.True(Security.CachedCount < beforePrune);
+    }
+
+    [Fact]
+    public void ToastPlacementStaysInsideMonitorWorkAreaOnAllEdges()
+    {
+        var wa = new System.Windows.Rect(1920, 0, 1920, 1040);   // secondary monitor on the right
+        // strip near the far left edge of the secondary monitor
+        var leftStrip = new System.Windows.Rect(1922, 1040, 60, 40);
+        var (lx, ly) = ToastWindow.PlaceToast(leftStrip, wa, 280, 90);
+        Assert.True(lx >= wa.Left + 8);
+        Assert.True(lx + 280 <= wa.Right - 8);
+        Assert.True(ly >= wa.Top + 8 && ly + 90 <= wa.Bottom - 8);
+
+        // vertical taskbar on the left edge
+        var vertStrip = new System.Windows.Rect(0, 500, 48, 28);
+        var primaryWa = new System.Windows.Rect(48, 0, 1872, 1080);
+        var (vx, vy) = ToastWindow.PlaceToast(vertStrip, primaryWa, 280, 90);
+        Assert.True(vx >= primaryWa.Left + 8);
+        Assert.True(vy >= primaryWa.Top + 8 && vy + 90 <= primaryWa.Bottom - 8);
+    }
+
+    [Fact]
     public void CustomAgentRulesBecomeSignatures()
     {
         var s = Settings.Default with { CustomAgents = ["aider.exe=Aider", "broken", "x=NoExe", "goose.exe = Goose "] };

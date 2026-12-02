@@ -66,6 +66,11 @@ services and WSL. A row opens a side card next to the panel.
 - **Close idle sessions.** One list for every agent: sessions idle for 5+ minutes, those idle for 30+ come
   ticked. Untick what to keep, confirm once; each one is checked again right before it closes and the result
   says what was skipped and why. Sessions waiting for you are never listed.
+- **Auto-close idle with countdown (optional).** Details > Settings > Auto-close idle: shows a live countdown
+  card above the strip (with **Cancel** and **Close Now**) once a session exceeds your idle threshold. Cancel
+  snoozes that session for 30 minutes; otherwise AgentBar runs a gentle close only (never force-terminating
+  without explicit panel confirmation). Optionally includes idle shared services (skipping any with active TCP
+  connections or GPU load) and honours your **Never auto-close** exempt list.
 - **Leftovers.** Processes still alive 60 s after their agent session ended (a dev server, a headless browser),
   with a relation score and the reasons behind it.
 - **Services and ports.** Ollama, an OpenCode server and every listening port of agents and services, with
@@ -145,6 +150,7 @@ Open **Details → Settings** to configure AgentBar. Preferences are stored per 
 | --- | --- |
 | Display language | Automatic follows the Windows display language. Turkish Windows uses Turkish, and other Windows languages use English. Choose **Türkçe** or **English** to override it. |
 | Theme | **Automatic (Windows)** follows the Windows taskbar theme. Select **Light** or **Dark** to override it. |
+| Auto-close idle (countdown) | Off by default. Prompts with a countdown notice before gently closing idle sessions; optionally includes idle services and skips entries in **Never auto-close**. |
 | Protected processes | Add executable names that AgentBar should leave running. |
 | Custom agents | Add names with entries such as `aider.exe=Aider`. |
 | Extra cleanup folders | Add folders to scan for eligible temporary files. Review the candidates before confirming. |

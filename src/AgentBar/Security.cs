@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -7,13 +8,27 @@ namespace AgentBar;
 public static partial class Security
 {
     static readonly HashSet<string> Shells = new(StringComparer.OrdinalIgnoreCase) { "powershell.exe", "pwsh.exe" };
+    static readonly ConcurrentDictionary<ProcId, (bool Elevated, bool Encoded)> Cache = new();
 
-    public static (bool Elevated, bool Encoded) Inspect(ProcInfo p)
+    ///Elevation and startup command line never change for a given (Pid, CreateTime): inspect once per process lifetime.
+    public static (bool Elevated, bool Encoded) Inspect(ProcInfo p) =>
+        Cache.GetOrAdd(p.Id, _ =>
+        {
+            var elevated = IsElevated(p.Pid);
+            var encoded = Shells.Contains(p.Image) && ProcDetails.Read(p.Id)?.CommandLine is { } cmd && EncodedCommand(cmd);
+            return (elevated, encoded);
+        });
+
+    /// Drops cached entries of processes no longer in the live snapshot so the dictionary stays bounded.
+    public static void Prune(IReadOnlyList<ProcInfo> alive)
     {
-        var elevated = IsElevated(p.Pid);
-        var encoded = Shells.Contains(p.Image) && ProcDetails.Read(p.Id)?.CommandLine is { } cmd && EncodedCommand(cmd);
-        return (elevated, encoded);
+        if (Cache.IsEmpty) return;
+        var liveIds = alive.Select(p => p.Id).ToHashSet();
+        foreach (var id in Cache.Keys)
+            if (!liveIds.Contains(id)) Cache.TryRemove(id, out _);
     }
+
+    internal static int CachedCount => Cache.Count;
 
     /// -e, -ec, -enc, -encodedcommand (any prefix PowerShell accepts), with - or /.
     public static bool EncodedCommand(string commandLine) => Encoded().IsMatch(commandLine);

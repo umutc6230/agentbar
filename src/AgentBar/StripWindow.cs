@@ -26,6 +26,7 @@ public sealed class StripWindow : System.Windows.Window
     bool pinned;
     DateTime? enteredAt, leftAt;
     bool clickClosed;   // closed by a click: no hover re-open until the cursor leaves the strip
+    int lastClickEpoch;
 
     /// The panel stays open while this is true (a confirmation is on screen).
     public Func<bool>? HoldPanel { get; set; }
@@ -87,6 +88,7 @@ public sealed class StripWindow : System.Windows.Window
         watcher.Changed += () =>
         {
             if (!Primary || !IsVisible || watcher.Last == null) return;   // one notice, not one per screen
+            var wa = MonitorWorkArea();
             if (watcher.Settings.AutoCloseIdle && !toast.IsCountdownActive)
             {
                 var idleCandidates = autoIdle.SelectCandidates(
@@ -95,14 +97,15 @@ public sealed class StripWindow : System.Windows.Window
                 {
                     toast.OfferAutoClose(idleCandidates, watcher.Settings.AutoCloseCountdownSeconds, StripRect(),
                         confirm: items => RunAutoClose(items),
-                        cancel: items => autoIdle.Snooze(items.Select(i => i.Session.Key), DateTime.UtcNow));
+                        cancel: items => autoIdle.Snooze(items.Select(i => i.Session.Key), DateTime.UtcNow),
+                        workArea: wa);
                     return;
                 }
             }
             if (!watcher.Settings.Notifications || Panel.IsVisible || toast.IsCountdownActive) return;
             var waiting = watcher.Last.Sessions.Where(s => watcher.HookFor(s)?.InputRequired == true)
                 .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
-            if (!toast.OfferWaiting(waiting, StripRect())) toast.Offer(watcher.Residues, StripRect());
+            if (!toast.OfferWaiting(waiting, StripRect(), wa)) toast.Offer(watcher.Residues, StripRect(), wa);
         };
         if (Primary) SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { watcher.ApplyAppearance(); });
     }
@@ -149,7 +152,8 @@ public sealed class StripWindow : System.Windows.Window
                         toast.ShowInfo(
                             L.T($"{closed} boşta oturum kapatıldı", $"{closed} idle session(s) closed"),
                             string.Join(", ", items.Take(3).Select(i => i.Session.Name)),
-                            StripRect());
+                            StripRect(),
+                            MonitorWorkArea());
                 });
         });
     }
@@ -173,7 +177,7 @@ public sealed class StripWindow : System.Windows.Window
         if (pin)
         {
             pinned = true;
-            Native.ClearClicks();
+            Native.ClearClicks(out lastClickEpoch);
             hover.Start();
         }
     }
@@ -220,7 +224,7 @@ public sealed class StripWindow : System.Windows.Window
         if (pinned || Panel.Flyout.IsVisible || HoldPanel?.Invoke() == true)
         {
             // a confirmation on screen survives the cursor leaving, but not a click elsewhere
-            if (Native.MousePressed() && !overItem && !overPanel && !Native.OwnMenuOpen())
+            if (Native.MousePressed(ref lastClickEpoch) && !overItem && !overPanel && !Native.OwnMenuOpen())
                 HidePanel(evenIfPinned: true);
             return;
         }
@@ -375,10 +379,31 @@ static partial class Native
     [DllImport("user32")] static extern bool GetCursorPos(out POINT p);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 
-    public static bool MousePressed() => ((GetAsyncKeyState(0x01) | GetAsyncKeyState(0x02)) & 0x8001) != 0;
+    // Shared click counter across multiple StripWindow instances (multi-monitor) so GetAsyncKeyState's
+    // process-global 0x0001 bit is never consumed by one window at the expense of another.
+    static int clickEpoch;
+    static bool wasButtonDown;
+
+    public static bool MousePressed(ref int seenEpoch)
+    {
+        var state = GetAsyncKeyState(0x01) | GetAsyncKeyState(0x02);
+        var downNow = (state & 0x8000) != 0;
+        var tappedSinceLastRead = (state & 0x0001) != 0;
+        if ((downNow && !wasButtonDown) || (!downNow && tappedSinceLastRead))
+            clickEpoch++;
+        wasButtonDown = downNow;
+        if (seenEpoch == clickEpoch && !downNow) return false;
+        seenEpoch = clickEpoch;
+        return true;
+    }
 
     /// Drops the "pressed since last call" bit left over from the click that pinned the panel.
-    public static void ClearClicks() { GetAsyncKeyState(0x01); GetAsyncKeyState(0x02); }
+    public static void ClearClicks(out int currentEpoch)
+    {
+        var state = GetAsyncKeyState(0x01) | GetAsyncKeyState(0x02);
+        wasButtonDown = (state & 0x8000) != 0;
+        currentEpoch = clickEpoch;
+    }
 
     public static POINT Cursor() { GetCursorPos(out var p); return p; }
 

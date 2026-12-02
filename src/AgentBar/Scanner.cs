@@ -88,6 +88,7 @@ public static class Scanner
             Thread.Sleep(cpuIntervalMs);
         }
         var snap = Processes.Snapshot();
+        Security.Prune(snap);
         var load = cpu.Sample(snap, DateTime.UtcNow.Ticks);
         var tree = new ProcTree(snap);
 

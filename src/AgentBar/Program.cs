@@ -25,8 +25,8 @@ public static class Program
           AgentBar.exe             start the taskbar strip (one instance per user)
           AgentBar.exe --probe     scan once and print agent sessions, processes, memory and ports as JSON
           AgentBar.exe --probe-wsl list agents inside running WSL distributions (read-only)
-          AgentBar.exe --install-hook / --uninstall-hook   add or remove the Claude Code hook (settings.json is backed up)
-          AgentBar.exe --hook      Claude Code hook receiver (installed from the panel; reads the hook JSON on stdin)
+          AgentBar.exe --install-hook / --uninstall-hook   add or remove the Claude Code hook (Gemini CLI and Codex hooks are managed in Details > Hooks; settings files are backed up)
+          AgentBar.exe --hook      agent hook receiver (Claude Code, Gemini CLI, Codex; reads the hook JSON on stdin)
           AgentBar.exe --clean-temp  move those folders to the Recycle Bin (re-checked, audited)
           AgentBar.exe --scan-temp list old temporary folders the cleanup would offer (moves nothing)
           AgentBar.exe --ai-models fetch and list free OpenRouter models

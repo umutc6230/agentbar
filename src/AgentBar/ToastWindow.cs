@@ -42,17 +42,17 @@ public sealed class ToastWindow : CardWindow
     readonly HashSet<string> toldWaiting = [];
 
     /// A Claude Code session started waiting for the user (hook): once per prompt, no cooldown.
-    public bool OfferWaiting(IReadOnlyList<(string Id, string Label)> waiting, Rect strip)
+    public bool OfferWaiting(IReadOnlyList<(string Id, string Label)> waiting, Rect strip, Rect? workArea = null)
     {
         if (countdownActive) return false;
         var fresh = waiting.Where(w => toldWaiting.Add(w.Id)).ToList();
         if (fresh.Count == 0) return false;
-        Show(L.T("Onay bekliyor", "Waiting for you"), string.Join(", ", fresh.Select(f => f.Label)), strip);
+        Show(L.T("Onay bekliyor", "Waiting for you"), string.Join(", ", fresh.Select(f => f.Label)), strip, workArea: workArea);
         return true;
     }
 
     /// Shows the card for candidates not announced before; returns whether it showed.
-    public bool Offer(IReadOnlyList<ResidueCandidate> candidates, Rect strip)
+    public bool Offer(IReadOnlyList<ResidueCandidate> candidates, Rect strip, Rect? workArea = null)
     {
         if (countdownActive) return false;
         var fresh = candidates.Where(c => c.Score >= 40 && !told.Contains(c.Proc.Id)).ToList();
@@ -61,7 +61,7 @@ public sealed class ToastWindow : CardWindow
         if (DateTime.UtcNow - last < Cooldown) return false;
         last = DateTime.UtcNow;
         Show(L.T($"{fresh.Count} yeni kalıntı adayı", $"{fresh.Count} new leftover candidates"),
-            string.Join(", ", fresh.Take(3).Select(c => $"{c.Proc.Image} ({c.SessionName})")), strip);
+            string.Join(", ", fresh.Take(3).Select(c => $"{c.Proc.Image} ({c.SessionName})")), strip, workArea: workArea);
         return true;
     }
 
@@ -71,7 +71,8 @@ public sealed class ToastWindow : CardWindow
         int countdownSeconds,
         Rect strip,
         Action<IReadOnlyList<AutoIdleCandidate>> confirm,
-        Action<IReadOnlyList<AutoIdleCandidate>> cancel)
+        Action<IReadOnlyList<AutoIdleCandidate>> cancel,
+        Rect? workArea = null)
     {
         if (countdownActive || candidates.Count == 0) return false;
         countdownActive = true;
@@ -98,16 +99,16 @@ public sealed class ToastWindow : CardWindow
             .With(b => b.Margin = new Thickness(6, 0, 0, 0)));
         sp.Children.Add(buttons);
 
-        ShowContent(sp, strip, autoHide: false);
+        ShowContent(sp, strip, autoHide: false, workArea: workArea);
         countdown.Start();
         return true;
     }
 
     /// Brief info toast (e.g. after auto-close completes).
-    public void ShowInfo(string title, string body, Rect strip)
+    public void ShowInfo(string title, string body, Rect strip, Rect? workArea = null)
     {
         if (countdownActive) return;
-        Show(title, body, strip, hint: false);
+        Show(title, body, strip, hint: false, workArea: workArea);
     }
 
     void TickCountdown()
@@ -155,7 +156,7 @@ public sealed class ToastWindow : CardWindow
         return b;
     }
 
-    void Show(string title, string body, Rect strip, bool hint = true)
+    void Show(string title, string body, Rect strip, bool hint = true, Rect? workArea = null)
     {
         var sp = new StackPanel { Margin = new Thickness(12, 9, 12, 10) };
         sp.Children.Add(Theme.Text(title, 12.5, Theme.Warn, FontWeights.SemiBold));
@@ -163,16 +164,35 @@ public sealed class ToastWindow : CardWindow
             .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 2, 0, 0); }));
         if (hint)
             sp.Children.Add(Theme.Text(L.T("Görmek için tıkla", "Click to review"), 10.5, Theme.Tertiary).With(t => t.Margin = new Thickness(0, 3, 0, 0)));
-        ShowContent(sp, strip, autoHide: true);
+        ShowContent(sp, strip, autoHide: true, workArea: workArea);
     }
 
-    void ShowContent(FrameworkElement content, Rect strip, bool autoHide)
+    internal static (double X, double Y) PlaceToast(Rect strip, Rect wa, double cardWidth, double cardHeight)
+    {
+        double x, y;
+        if (strip.Width >= strip.Height)
+        {
+            x = Math.Clamp(strip.Left + strip.Width / 2 - cardWidth / 2, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - cardWidth - 8));
+            y = strip.Top > wa.Top + wa.Height / 2 ? strip.Top - cardHeight - 5 : strip.Bottom + 5;
+        }
+        else
+        {
+            x = strip.Left < wa.Left + wa.Width / 2 ? strip.Right + 5 : strip.Left - cardWidth - 5;
+            x = Math.Clamp(x, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - cardWidth - 8));
+            y = strip.Bottom - cardHeight;
+        }
+        y = Math.Clamp(y, wa.Top + 8, Math.Max(wa.Top + 8, wa.Bottom - cardHeight - 8));
+        return (x, y);
+    }
+
+    void ShowContent(FrameworkElement content, Rect strip, bool autoHide, Rect? workArea = null)
     {
         Paint(content);
-        var wa = SystemParameters.WorkArea;
+        var wa = workArea ?? SystemParameters.WorkArea;
         var h = MeasureHeight(220);
-        Left = Math.Min(strip.Left + strip.Width / 2 - CardWidth / 2, wa.Right - CardWidth - 8) - Shadow;
-        Top = (strip.Top > wa.Top + wa.Height / 2 ? strip.Top - (h - 2 * Shadow) - 5 : strip.Bottom + 5) - Shadow;
+        var (x, y) = PlaceToast(strip, wa, CardWidth, h - 2 * Shadow);
+        Left = x - Shadow;
+        Top = y - Shadow;
         Height = h;
         base.Show();
         hide.Stop();
