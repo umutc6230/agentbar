@@ -9,7 +9,8 @@ namespace AgentBar;
 /// <param name="Wsl">Look inside running WSL distributions (off by default; starts no distribution).</param>
 /// <param name="KeepAwake">Keep the PC from sleeping while an agent works (off by default).</param>
 public sealed record Settings(List<string> ProtectedImages, bool Notifications, List<string>? CustomAgents = null, bool Wsl = false, bool KeepAwake = false,
-    List<string>? TempFolders = null, bool AllMonitors = false, string? AiModel = null, string? Language = null, string? Appearance = null)
+    List<string>? TempFolders = null, bool AllMonitors = false, string? AiModel = null, string? Language = null, string? Appearance = null,
+    bool AutoCloseIdle = false, bool AutoCloseServices = false, int AutoCloseIdleMinutes = 45, int AutoCloseCountdownSeconds = 60, List<string>? AutoCloseExempt = null)
 {
     static string FilePath => Path.Combine(AppData.Dir, "settings.json");
 
@@ -72,8 +73,8 @@ public sealed class Watcher
     readonly ResidueTracker residues = new();
     SavedState state = SavedState.Load();
     DateTime lastSave = DateTime.MinValue;
-    // LastActive: when CPU use was last seen; null = not seen active since AgentBar started watching it
-    readonly Dictionary<string, (DateTime FirstSeen, DateTime? LastActive, long Peak)> activity = [];
+    // LastActive: when CPU/service use was last seen; null = not seen active since AgentBar started watching it
+    readonly Dictionary<string, (DateTime FirstSeen, DateTime? LastActive, long Peak, AgentKind Kind)> activity = [];
     readonly DateTime startedUtc = DateTime.UtcNow;
 
     public ScanResult? Last { get; private set; }
@@ -211,21 +212,23 @@ public sealed class Watcher
     void Track(ScanResult scan)
     {
         var now = DateTime.UtcNow;
-        var live = scan.Sessions.Where(s => s.Kind == AgentKind.Agent).ToDictionary(s => s.Key);
+        var live = scan.Sessions.ToDictionary(s => s.Key);
         foreach (var s in live.Values)
         {
             // a session known from before a restart keeps its last-active time (FirstSeen marks it as restored)
             var a = activity.TryGetValue(s.Key, out var x) ? x
-                : state.LastActive?.TryGetValue(s.Key, out var saved) == true && saved <= now ? (FirstSeen: startedUtc.AddTicks(-1), LastActive: (DateTime?)saved, Peak: 0L)
-                : (FirstSeen: now, LastActive: (DateTime?)null, Peak: 0L);
-            if (s.Cpu > ActiveCpu) a.LastActive = now;   // unknown CPU (first sample) is not activity
+                : state.LastActive?.TryGetValue(s.Key, out var saved) == true && saved <= now ? (FirstSeen: startedUtc.AddTicks(-1), LastActive: (DateTime?)saved, Peak: 0L, Kind: s.Kind)
+                : (FirstSeen: now, LastActive: (DateTime?)null, Peak: 0L, Kind: s.Kind);
+            var active = s.Cpu > ActiveCpu || (s.Kind == AgentKind.Service && AutoIdleTracker.IsServiceBusy(s, scan, GpuFor(s)));
+            if (active) a.LastActive = now;   // unknown CPU (first sample) is not activity
             a.Peak = Math.Max(a.Peak, s.PrivateBytes);
             activity[s.Key] = a;
         }
         foreach (var gone in activity.Keys.Where(k => !live.ContainsKey(k)).ToList())
         {
-            // only sessions watched for a while say something about a typical session
-            if (now - activity[gone].FirstSeen > TimeSpan.FromMinutes(2)) state.Add(activity[gone].Peak);
+            // only agent sessions watched for a while say something about a typical session
+            if (activity[gone].Kind == AgentKind.Agent && now - activity[gone].FirstSeen > TimeSpan.FromMinutes(2))
+                state.Add(activity[gone].Peak);
             activity.Remove(gone);
         }
         if (now - lastSave > TimeSpan.FromMinutes(1))

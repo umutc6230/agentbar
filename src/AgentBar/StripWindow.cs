@@ -22,6 +22,7 @@ public sealed class StripWindow : System.Windows.Window
     Native.RECT lastTaskbar, lastNeighbour;
     public readonly PanelWindow Panel;
     readonly ToastWindow toast = new();
+    readonly AutoIdleTracker autoIdle = new();
     bool pinned;
     DateTime? enteredAt, leftAt;
     bool clickClosed;   // closed by a click: no hover re-open until the cursor leaves the strip
@@ -85,7 +86,20 @@ public sealed class StripWindow : System.Windows.Window
         toast.Clicked = () => { ShowPanel(pin: true); Panel.Flyout.Open(FlyoutWindow.Page.Residues, null); };
         watcher.Changed += () =>
         {
-            if (!Primary || !watcher.Settings.Notifications || Panel.IsVisible || !IsVisible || watcher.Last == null) return;   // one notice, not one per screen
+            if (!Primary || !IsVisible || watcher.Last == null) return;   // one notice, not one per screen
+            if (watcher.Settings.AutoCloseIdle && !toast.IsCountdownActive)
+            {
+                var idleCandidates = autoIdle.SelectCandidates(
+                    watcher.Last, watcher.Settings, watcher.IdleFor, watcher.HookFor, watcher.GpuFor, DateTime.UtcNow);
+                if (idleCandidates.Count > 0)
+                {
+                    toast.OfferAutoClose(idleCandidates, watcher.Settings.AutoCloseCountdownSeconds, StripRect(),
+                        confirm: items => RunAutoClose(items),
+                        cancel: items => autoIdle.Snooze(items.Select(i => i.Session.Key), DateTime.UtcNow));
+                    return;
+                }
+            }
+            if (!watcher.Settings.Notifications || Panel.IsVisible || toast.IsCountdownActive) return;
             var waiting = watcher.Last.Sessions.Where(s => watcher.HookFor(s)?.InputRequired == true)
                 .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
             if (!toast.OfferWaiting(waiting, StripRect())) toast.Offer(watcher.Residues, StripRect());
@@ -105,6 +119,39 @@ public sealed class StripWindow : System.Windows.Window
         var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         var r = Native.Rect(new WindowInteropHelper(this).Handle);
         return new Rect(r.Left / scale, r.Top / scale, r.Width / scale, r.Height / scale);
+    }
+
+    void RunAutoClose(IReadOnlyList<AutoIdleCandidate> items)
+    {
+        var scan = watcher.Last;
+        if (scan == null || items.Count == 0) return;
+        var protectedSet = watcher.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Snooze first so a process that needs force-close does not re-trigger the countdown immediately.
+        autoIdle.Snooze(items.Select(i => i.Session.Key), DateTime.UtcNow);
+        Task.Run(() =>
+        {
+            var closed = 0;
+            foreach (var item in items)
+            {
+                var rootView = item.Session.Processes.FirstOrDefault(p => p.Pid == item.Session.RootPid) ?? item.Session.Processes.FirstOrDefault();
+                var root = rootView != null ? scan.All.FirstOrDefault(p => p.Id == rootView.Id) : null;
+                if (root == null) continue;
+                var plan = Actions.Plan(root, $"auto-idle: {item.Session.Name}", item.Session.Key, scan, DateTime.UtcNow, protectedSet);
+                if (plan.Blocked != null) continue;
+                var (res, _) = Actions.Execute(plan, force: false, watcher.ScanBlocking, userProtected: protectedSet);
+                if (res is ActionResult.Success or ActionResult.Partial or ActionResult.AlreadyExited) closed++;
+            }
+            watcher.ScanNow();
+            if (closed > 0)
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (IsVisible)
+                        toast.ShowInfo(
+                            L.T($"{closed} boşta oturum kapatıldı", $"{closed} idle session(s) closed"),
+                            string.Join(", ", items.Take(3).Select(i => i.Session.Name)),
+                            StripRect());
+                });
+        });
     }
 
     void PlacePanel()

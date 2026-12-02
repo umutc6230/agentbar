@@ -1089,6 +1089,46 @@ public sealed class FlyoutWindow : CardWindow
             Render();
         }));
         into.Children.Add(notify);
+
+        var autoIdleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
+        autoIdleRow.Children.Add(Theme.Text(L.T("Boştakileri geri sayımla kapat", "Auto-close idle (countdown)"), 11.5, Theme.Primary));
+        autoIdleRow.Children.Add(PanelWindow.Switch(watcher.Settings.AutoCloseIdle, on =>
+        {
+            watcher.Settings = watcher.Settings with { AutoCloseIdle = on };
+            SaveSettings();
+            Render();
+        }));
+        into.Children.Add(autoIdleRow);
+        into.Children.Add(Note(L.T("Eşiği geçen boşta oturumlar için geri sayımlı bildirim çıkar; İptal demezsen nazikçe kapatır.",
+            "Shows a countdown notice for idle sessions; closes gently unless you click Cancel."), Theme.Tertiary, 10.5));
+
+        if (watcher.Settings.AutoCloseIdle)
+        {
+            var autoSvcRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 4, 12, 2) };
+            autoSvcRow.Children.Add(Theme.Text(L.T("Boştaki servisleri de dahil et", "Include idle services"), 11.5, Theme.Primary));
+            autoSvcRow.Children.Add(PanelWindow.Switch(watcher.Settings.AutoCloseServices, on =>
+            {
+                watcher.Settings = watcher.Settings with { AutoCloseServices = on };
+                SaveSettings();
+                Render();
+            }));
+            into.Children.Add(autoSvcRow);
+
+            into.Children.Add(Theme.Text(L.T("Boşta eşiği (dk) / Geri sayım (sn) (ör. 45 / 60):", "Idle threshold (min) / Countdown (sec) (e.g. 45 / 60):"), 11, Theme.Secondary)
+                .With(t => { t.Margin = new Thickness(12, 4, 12, 2); t.TextWrapping = TextWrapping.Wrap; }));
+            into.Children.Add(EditBox($"{watcher.Settings.AutoCloseIdleMinutes} / {watcher.Settings.AutoCloseCountdownSeconds}", text =>
+            {
+                var parts = text.Split(['/', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var mins = parts.Length > 0 && int.TryParse(parts[0], out var m) ? Math.Clamp(m, 5, 1440) : watcher.Settings.AutoCloseIdleMinutes;
+                var secs = parts.Length > 1 && int.TryParse(parts[1], out var s) ? Math.Clamp(s, 10, 300) : watcher.Settings.AutoCloseCountdownSeconds;
+                watcher.Settings = watcher.Settings with { AutoCloseIdleMinutes = mins, AutoCloseCountdownSeconds = secs };
+            }));
+        }
+
+        into.Children.Add(Theme.Text(L.T("Dokunulmayacaklar (ajan, servis veya imaj, virgülle; ör. Ollama, Claude Code):", "Never auto-close (agent, service or image, comma separated; e.g. Ollama, Claude Code):"), 11, Theme.Secondary)
+            .With(t => { t.Margin = new Thickness(12, 6, 12, 2); t.TextWrapping = TextWrapping.Wrap; }));
+        into.Children.Add(EditBox(string.Join(", ", watcher.Settings.AutoCloseExempt ?? []), text =>
+            watcher.Settings = watcher.Settings with { AutoCloseExempt = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList() }));
         into.Children.Add(Theme.Text(L.T("Ek korunan süreçler (virgülle):", "Also protect these images (comma separated):"), 11, Theme.Secondary)
             .With(t => t.Margin = new Thickness(12, 6, 12, 2)));
         var box = new TextBox
