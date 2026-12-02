@@ -105,7 +105,8 @@ public sealed record AiResult(bool Ok, string Text, double Seconds, int? TokensI
 public sealed class Ai(HttpMessageHandler? handler = null)
 {
     public const string Base = "https://openrouter.ai/api/v1";
-    readonly HttpClient http = new(handler ?? new HttpClientHandler()) { Timeout = TimeSpan.FromSeconds(60) };
+    static readonly HttpClient SharedHttp = new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) }) { Timeout = TimeSpan.FromSeconds(60) };
+    readonly HttpClient http = handler == null ? SharedHttp : new(handler) { Timeout = TimeSpan.FromSeconds(60) };
     static string CachePath => Path.Combine(AppData.Dir, "models-openrouter.json");
 
     HttpRequestMessage Req(HttpMethod m, string path, string? key, JsonObject? body = null)

@@ -435,7 +435,8 @@ public sealed class FlyoutWindow : CardWindow
         var p = plan!;
         stage = Stage.Running;
         Render();
-        Task.Run(() => Actions.Execute(p, force, watcher.ScanBlocking)).ContinueWith(t => Dispatcher.Invoke(() =>
+        var protect = watcher.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Task.Run(() => Actions.Execute(p, force, watcher.ScanBlocking, userProtected: protect)).ContinueWith(t => Dispatcher.Invoke(() =>
         {
             var (result, detail) = t.IsFaulted ? (ActionResult.Failed, t.Exception?.GetBaseException().Message ?? "") : t.Result;
             if (result == ActionResult.NeedsForce)
@@ -615,9 +616,9 @@ public sealed class FlyoutWindow : CardWindow
                 if (!PanelRows.BulkIdle(fresh, watcher.IdleFor, watcher.HookFor).Any(x => x.Key == s.Key)) { skipped++; why.Add(L.T("yeniden çalışıyor", "working again")); continue; }
                 var plan = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle)", s.Key, fresh, DateTime.UtcNow, protect);
                 if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); continue; }
-                var (r, _) = Actions.Execute(plan, false, watcher.ScanBlocking);
+                var (r, _) = Actions.Execute(plan, false, watcher.ScanBlocking, userProtected: protect);
                 if (r == ActionResult.NeedsForce)
-                    (r, _) = Actions.Execute(plan with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking);
+                    (r, _) = Actions.Execute(plan with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking, userProtected: protect);
                 if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++; else { failed++; why.Add(r.ToString()); }
             }
             return (ok, failed, skipped, why);

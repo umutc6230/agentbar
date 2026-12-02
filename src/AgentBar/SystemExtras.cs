@@ -69,7 +69,8 @@ public sealed class Gpu : IDisposable
         foreach (var (name, v) in Read(engine))
             if (Pid(name) is { } pid)
             {
-                var type = name[(name.LastIndexOf("engtype_", StringComparison.Ordinal) + 8)..];
+                var idx = name.LastIndexOf("engtype_", StringComparison.Ordinal);
+                var type = idx >= 0 ? name[(idx + 8)..] : "";
                 byEngine[(pid, type)] = byEngine.GetValueOrDefault((pid, type)) + v;
             }
         foreach (var ((pid, _), v) in byEngine)

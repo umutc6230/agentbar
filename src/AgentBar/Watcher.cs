@@ -127,7 +127,8 @@ public sealed class Watcher
     /// PRD 7.4 FR-R04: 2 s while the panel is open, 5 s otherwise.
     public TimeSpan Interval { get; set; } = TimeSpan.FromSeconds(5);
 
-    CancellationTokenSource wait = new();
+    readonly object waitLock = new();
+    CancellationTokenSource? wait;
 
     public void Start() => Task.Run(Loop);
 
@@ -139,7 +140,10 @@ public sealed class Watcher
     }
 
     /// Ends the current wait: the next scan starts now (one loop, never a second one).
-    public void ScanNow() => wait.Cancel();
+    public void ScanNow()
+    {
+        lock (waitLock) wait?.Cancel();
+    }
 
     /// A fresh scan on the calling thread, for re-checking right before an action.
     public ScanResult ScanBlocking() => Scanner.Run(Settings.Signatures(), cpu: new CpuSampler(), sessionPeaks: state.SessionPeaks);
@@ -196,8 +200,11 @@ public sealed class Watcher
                 Error = error;
                 Changed?.Invoke();
             });
-            wait = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            try { await Task.Delay(Interval, wait.Token); } catch (OperationCanceledException) { }
+            using var next = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            lock (waitLock) wait = next;
+            try { await Task.Delay(Interval, next.Token); }
+            catch (OperationCanceledException) { }
+            finally { lock (waitLock) if (wait == next) wait = null; }
         }
     }
 

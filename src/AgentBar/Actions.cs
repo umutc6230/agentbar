@@ -77,13 +77,13 @@ public static class Actions
 
     /// Runs a confirmed plan. Gentle first (WM_CLOSE / Ctrl+C); <paramref name="force"/> only after a second
     /// confirmation. Identity and guards are checked again right before acting; no audit, no action.
-    public static (ActionResult Result, string Detail) Execute(ActionPlan plan, bool force, Func<ScanResult> rescan, string? exe = null)
+    public static (ActionResult Result, string Detail) Execute(ActionPlan plan, bool force, Func<ScanResult> rescan, string? exe = null, ISet<string>? userProtected = null)
     {
         if (plan.Expired(DateTime.UtcNow)) return Log(plan, force, ActionResult.Expired, L.T("Planın süresi doldu", "The plan expired"));
         if (ProcDetails.Read(plan.Target.Id) is not { AccessDenied: false } detail)
             return Log(plan, force, ActionResult.AlreadyExited, L.T("Süreç zaten kapanmış", "Already exited"));
         var scan = rescan();
-        if (Guard.Blocked(plan.Target, detail, scan, plan.SessionKey) is { } why)
+        if (Guard.Blocked(plan.Target, detail, scan, plan.SessionKey, userProtected) is { } why)
             return Log(plan, force, ActionResult.Blocked, why);
         try { Audit.Write(new AuditEntry(DateTime.UtcNow, force ? "force-close" : "close", plan.Target.Image, plan.Target.Pid, plan.Target.CreateTime, "started", plan.Title)); }
         catch (Exception e) { return (ActionResult.Blocked, L.T("Denetim kaydı yazılamıyor, müdahale yapılmadı: ", "Audit log not writable, nothing done: ") + e.Message); }

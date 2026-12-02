@@ -24,10 +24,13 @@ public static class Program
 
           AgentBar.exe             start the taskbar strip (one instance per user)
           AgentBar.exe --probe     scan once and print agent sessions, processes, memory and ports as JSON
+          AgentBar.exe --probe-wsl list agents inside running WSL distributions (read-only)
           AgentBar.exe --install-hook / --uninstall-hook   add or remove the Claude Code hook (settings.json is backed up)
           AgentBar.exe --hook      Claude Code hook receiver (installed from the panel; reads the hook JSON on stdin)
           AgentBar.exe --clean-temp  move those folders to the Recycle Bin (re-checked, audited)
           AgentBar.exe --scan-temp list old temporary folders the cleanup would offer (moves nothing)
+          AgentBar.exe --ai-models fetch and list free OpenRouter models
+          AgentBar.exe --ai-test <model>  run a short live test call against OpenRouter
           AgentBar.exe --version
           AgentBar.exe --help
 
@@ -153,7 +156,7 @@ public static class Screens
     public static void Watch(Watcher w)
     {
         watcher = w;
-        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => System.Windows.Application.Current.Dispatcher.BeginInvoke(Apply);
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => System.Windows.Application.Current?.Dispatcher.BeginInvoke(Apply);
         Apply();
     }
 
