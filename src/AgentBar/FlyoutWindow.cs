@@ -33,7 +33,7 @@ public sealed partial class FlyoutWindow : CardWindow
     bool expandTrees;
     double? fixedTop;
 
-    public FlyoutWindow(Watcher watcher, PanelWindow panel) : base(318, "AgentBar details")
+    public FlyoutWindow(Watcher watcher, PanelWindow panel) : base(336, "AgentBar details")
     {
         this.watcher = watcher;
         this.panel = panel;
@@ -49,7 +49,7 @@ public sealed partial class FlyoutWindow : CardWindow
 
     /// True while a confirmation is waiting: the panel must stay open.
     public bool Holding => IsVisible && (stage is Stage.Confirm or Stage.ConfirmForce or Stage.Running or Stage.NeedsForce || bulk is Bulk.Confirm or Bulk.Running
-        || temp is TempStage.Confirm or TempStage.Running or TempStage.Scanning);
+        || svcBulk is Bulk.Confirm or Bulk.Running || temp is TempStage.Confirm or TempStage.Running or TempStage.Scanning);
 
     public void Open(Page p, string? agentId)
     {
@@ -66,6 +66,11 @@ public sealed partial class FlyoutWindow : CardWindow
         bulk = Bulk.None;
         bulkSkip.Clear();
         bulkOutcome = null;
+        svcBulk = Bulk.None;
+        svcBulkTargets = [];
+        svcBulkOutcome = null;
+        if (p == Page.Services)
+            serviceTab = watcher.Last?.Sessions.Any(s => s.Kind == AgentKind.Service) == false ? ServiceTab.Ports : ServiceTab.Services;
         if (p == Page.Temp && temp is not TempStage.Running) temp = TempStage.None;
         bulkSeen.Clear();
         Render();
@@ -85,8 +90,9 @@ public sealed partial class FlyoutWindow : CardWindow
 
     void Cancel()
     {
-        if (stage == Stage.Running || bulk == Bulk.Running || temp == TempStage.Running) return;
+        if (stage == Stage.Running || bulk == Bulk.Running || svcBulk == Bulk.Running || temp == TempStage.Running) return;
         if (bulk == Bulk.Confirm) bulk = Bulk.None;
+        if (svcBulk == Bulk.Confirm) svcBulk = Bulk.None;
         if (temp == TempStage.Confirm) temp = TempStage.List;
         confirmPurge = aiConfirmDelete = false;
         stage = Stage.None;
@@ -165,11 +171,12 @@ public sealed partial class FlyoutWindow : CardWindow
             }
         }
         if (page == Page.Details) DetailsTabs(col);
+        if (page == Page.Services) ServiceTabs(scan, col);
         pageScroll = new ScrollViewer
         {
             Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false,
             MaxHeight = Math.Max(60, panel.CurrentWorkArea.Height - 140),
-            Height = page == Page.Details ? Math.Clamp(panel.CurrentWorkArea.Height - 140, 60, 460) : double.NaN,
+            Height = page is Page.Details or Page.Services ? Math.Clamp(panel.CurrentWorkArea.Height - 140, 60, 480) : double.NaN,
         };
         Theme.StyleScrolling(pageScroll);
         col.Children.Add(pageScroll);
@@ -443,69 +450,4 @@ public sealed partial class FlyoutWindow : CardWindow
     }
 
     ISet<string> UserProtected() => watcher.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-    // MARK: services and ports
-
-    void ServicePage(ScanResult scan, StackPanel into)
-    {
-        foreach (var s in scan.Sessions.Where(s => s.Kind == AgentKind.Service))
-        {
-            var sp = new StackPanel { Margin = new Thickness(12, 4, 10, 4) };
-            var top = new Grid();
-            top.ColumnDefinitions.Add(new ColumnDefinition());
-            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            top.Children.Add(Theme.Text(s.Name, 12.5, Theme.Primary, FontWeights.SemiBold));
-            var ram = Theme.Text(L.Bytes(s.PrivateBytes), 12, Theme.Primary);
-            Grid.SetColumn(ram, 1);
-            top.Children.Add(ram);
-            sp.Children.Add(top);
-            if (watcher.GpuFor(s) is { } g && (g.Util >= 1 || g.Vram > 0))
-                sp.Children.Add(Theme.Text($"GPU %{g.Util:F0} · VRAM {L.Bytes(g.Vram)}", 11, Theme.Primary));
-            sp.Children.Add(Theme.Text(L.T($"PID {s.RootPid} · {s.Processes.Count} süreç · paylaşılan servis, kalıntı sayılmaz",
-                $"PID {s.RootPid} · {s.Processes.Count} processes · shared service, never a leftover"), 11, Theme.Secondary).With(t => t.TextWrapping = TextWrapping.Wrap));
-            var key = "svc:" + s.Key;
-            if (planKey == key && stage != Stage.None) sp.Children.Add(ConfirmBlock());
-            else if (scan.All.FirstOrDefault(p => p.Id == s.Processes[0].Id) is { } root)
-                sp.Children.Add(Button(L.T("Servisi kapat...", "Close service..."),
-                    () => StartPlan(Actions.Plan(root, $"{s.Name} PID {s.RootPid}", s.Key, scan, DateTime.UtcNow, UserProtected()), key),
-                    Theme.Hot, !Holding).With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-7, 2, 0, 0); }));
-            into.Children.Add(sp);
-        }
-        var ports = scan.Sessions.SelectMany(s => s.Ports.Where(p => p.Proto == "tcp").Select(p => (s, p))).OrderBy(x => x.p.Port).ToList();
-        into.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 4)));
-        into.Children.Add(Caps(L.T("Dinleyen portlar", "Listening ports")).With(t => t.Margin = new Thickness(12, 2, 12, 4)));
-        if (ports.Count == 0) into.Children.Add(Note(L.T("Ajan ya da servise ait dinleyen port yok.", "No listening ports of agents or services.")));
-        foreach (var (s, p) in ports)
-        {
-            var g = new Grid { Margin = new Thickness(12, 1, 12, 1) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(54) });
-            g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.Children.Add(Theme.Text($":{p.Port}", 12, Theme.Primary, FontWeights.Medium));
-            var ownerView = s.Processes.FirstOrDefault(x => x.Pid == p.Pid);
-            var portKey = ownerView != null ? $"port:{ownerView.Id.Pid}:{ownerView.Id.CreateTime}:{p.Port}" : $"port:{p.Pid}:{p.Port}";
-            if (ownerView != null && scan.All.FirstOrDefault(x => x.Id == ownerView.Id) is { } owner)
-            {
-                var close = Button(L.T("Süreci kapat…", "Close process…"), () =>
-                    StartPlan(Actions.Plan(owner, $":{p.Port} {owner.Image} PID {owner.Pid}", s.Key, scan, DateTime.UtcNow, UserProtected()), portKey),
-                    Theme.Hot, !Holding);
-                close.ToolTip = L.T("Portu tutan süreci (ve altındakileri) kapatır.", "Closes the process holding the port (and what it started).");
-                Grid.SetColumn(close, 3);
-                g.Children.Add(close);
-            }
-            var o = Theme.Text($"{s.Name} · {p.Pid}", 11, Theme.Secondary).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.VerticalAlignment = VerticalAlignment.Center; });
-            Grid.SetColumn(o, 1);
-            g.Children.Add(o);
-            var loop = p.Class == AddressClass.Loopback;
-            var c = Theme.Text(loop ? L.T("yalnız bu makine", "local only") : L.T("⚠ ağa açık", "⚠ network"), 11, loop ? Theme.Tertiary : Theme.Warn)
-                .With(t => t.VerticalAlignment = VerticalAlignment.Center);
-            if (!loop) c.ToolTip = L.T("Tüm arayüzlerde ya da bir ağ adresinde dinliyor. Firewall durumu bilinmiyor; internete açık olduğu anlamına gelmez.",
-                "Listening on all interfaces or a network address. Firewall state unknown; not necessarily reachable from the internet.");
-            Grid.SetColumn(c, 2);
-            g.Children.Add(c);
-            into.Children.Add(g);
-            if (planKey == portKey && stage != Stage.None) into.Children.Add(ConfirmBlock().With(b => b.Margin = new Thickness(12, 2, 12, 4)));
-        }
-    }
 }

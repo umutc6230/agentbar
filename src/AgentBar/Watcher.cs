@@ -188,12 +188,12 @@ public sealed class Watcher
             {
                 if (result != null)
                 {
+                    GpuByPid = gpuNow ?? GpuByPid;
                     Track(result);
                     Last = result;
                     Residues = found ?? [];
                     HookStates = hooks ?? HookStates;
                     WslAgents = wsl ?? WslAgents;
-                    GpuByPid = gpuNow ?? GpuByPid;
                     var anyWorking = result.Sessions.Any(s => s.Kind == AgentKind.Agent && PanelRows.State(s, IdleFor(s.Key), HookFor(s)) == SessionState.Working);
                     awake.Set(Settings.KeepAwake && anyWorking);
                     LastOkUtc = result.AtUtc;

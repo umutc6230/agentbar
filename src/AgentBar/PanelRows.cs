@@ -18,6 +18,29 @@ public static class PanelRows
         : idle is { } i && i >= IdleAfter ? SessionState.Idle
         : SessionState.Watching;
 
+    /// Service state: also considers active TCP connections and GPU utilization so a busy model server is never marked idle.
+    public static SessionState ServiceState(SessionView s, ScanResult scan, TimeSpan? idle, (double Util, long Vram)? gpu = null) =>
+        AutoIdleTracker.IsServiceBusy(s, scan, gpu) || s.Cpu > 2 || idle < TimeSpan.FromMinutes(2) ? SessionState.Working
+        : idle is { } i && i >= IdleAfter ? SessionState.Idle
+        : SessionState.Watching;
+
+    /// Idle services eligible for manual bulk close: idle 5+ min and not busy (no active TCP/GPU).
+    public static List<SessionView> IdleServices(ScanResult scan, Func<string, TimeSpan?> idleFor, Func<SessionView, (double Util, long Vram)?> gpuFor) =>
+        scan.Sessions.Where(s => s.Kind == AgentKind.Service && ServiceState(s, scan, idleFor(s.Key), gpuFor(s)) == SessionState.Idle)
+            .OrderByDescending(s => idleFor(s.Key) ?? TimeSpan.Zero)
+            .ThenByDescending(s => s.PrivateBytes)
+            .ToList();
+
+    /// Listening TCP ports grouped by owning session; network-exposed sessions come first, then by port count.
+    public static List<(SessionView Session, List<PortView> Ports)> GroupedTcpPorts(ScanResult scan) =>
+        scan.Sessions
+            .Select(s => (Session: s, Ports: s.Ports.Where(p => p.Proto == "tcp").OrderBy(p => p.Class == AddressClass.Loopback ? 1 : 0).ThenBy(p => p.Port).ToList()))
+            .Where(x => x.Ports.Count > 0)
+            .OrderByDescending(x => x.Ports.Any(p => p.Class != AddressClass.Loopback))
+            .ThenByDescending(x => x.Ports.Count)
+            .ThenBy(x => x.Session.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
     public static (string Text, Severity Sev) StateChip(SessionView s, TimeSpan? idle, HookState? hook = null) => State(s, idle, hook) switch
     {
         SessionState.Waiting => (L.T("⏳ Onay bekliyor", "⏳ Waiting for you"), Severity.Danger),

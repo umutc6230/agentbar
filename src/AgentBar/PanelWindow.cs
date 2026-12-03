@@ -246,10 +246,20 @@ public sealed class PanelWindow : CardWindow
         if (services.Count > 0 || scan.Sessions.Any(s => s.Ports.Any(p => p.Proto == "tcp")))
         {
             var ports = scan.Sessions.SelectMany(s => s.Ports).Count(p => p.Proto == "tcp");
-            var line = new StackPanel { Orientation = Orientation.Horizontal };
-            line.Children.Add(Theme.Text(L.T("Servisler ve portlar", "Services and ports"), 12.5, Theme.Primary, FontWeights.SemiBold));
-            line.Children.Add(Theme.Text($"  {string.Join(", ", services.Select(s => s.Name))}" + (ports > 0 ? L.T($" · {ports} port", $" · {ports} ports") : ""),
-                11.5, Theme.Secondary).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.VerticalAlignment = VerticalAlignment.Center; }));
+            var idleSvcCount = PanelRows.IdleServices(scan, watcher.IdleFor, watcher.GpuFor).Count;
+            var line = new Grid();
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.Children.Add(Theme.Text(L.T("Servisler ve portlar", "Services and ports"), 12.5, Theme.Primary, FontWeights.SemiBold)
+                .With(t => t.VerticalAlignment = VerticalAlignment.Center));
+            var parts = new List<string>();
+            if (services.Count > 0) parts.Add(L.T($"{services.Count} servis", $"{services.Count} svc"));
+            if (idleSvcCount > 0) parts.Add(L.T($"{idleSvcCount} boşta", $"{idleSvcCount} idle"));
+            if (ports > 0) parts.Add(L.T($"{ports} port", $"{ports} ports"));
+            var meta = Theme.Text(string.Join(" · ", parts), 11, idleSvcCount > 0 ? Theme.Warn : Theme.Secondary)
+                .With(t => { t.Margin = new Thickness(6, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; });
+            Grid.SetColumn(meta, 1);
+            line.Children.Add(meta);
             col.Children.Add(Row(line, () => Flyout.Open(FlyoutWindow.Page.Services, null)));
         }
         col.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 0)));

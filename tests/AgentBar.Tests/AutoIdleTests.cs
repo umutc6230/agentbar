@@ -132,4 +132,53 @@ public class AutoIdleTests
         Assert.Equal(60, loaded.AutoCloseCountdownSeconds);
         Assert.Null(loaded.AutoCloseExempt);
     }
+
+    [Fact]
+    public void ServiceState_RespectsTcpAndGpuBusy()
+    {
+        var idleSvc = MakeSession("opencode:20:1000", "opencode-server", "OpenCode server", AgentKind.Service, 20, "opencode.exe");
+        var gpuSvc = MakeSession("ollama:21:1000", "ollama", "Ollama", AgentKind.Service, 21, "ollama.exe");
+        var tcpSvc = MakeSession("termflow:22:1000", "termflow", "TermFlow Agent IDE", AgentKind.Service, 22, "TermFlow Agent IDE.exe");
+        var established = new Endpoint(Proto.Tcp, IPAddress.Loopback, 47321, IPAddress.Loopback, 55123, TcpState.Established, 22);
+        var scan = MakeScan([idleSvc, gpuSvc, tcpSvc], [established]);
+
+        Assert.Equal(SessionState.Idle, PanelRows.ServiceState(idleSvc, scan, TimeSpan.FromMinutes(12), null));
+        Assert.Equal(SessionState.Working, PanelRows.ServiceState(gpuSvc, scan, TimeSpan.FromMinutes(12), (8.0, 96L << 20)));
+        Assert.Equal(SessionState.Working, PanelRows.ServiceState(tcpSvc, scan, TimeSpan.FromMinutes(12), null));
+        Assert.Equal(SessionState.Watching, PanelRows.ServiceState(idleSvc, scan, null, null));
+
+        var idleList = PanelRows.IdleServices(scan, _ => TimeSpan.FromMinutes(12), s => s.Key == gpuSvc.Key ? (8.0, 96L << 20) : null);
+        Assert.Single(idleList);
+        Assert.Equal(idleSvc.Key, idleList[0].Key);
+    }
+
+    [Fact]
+    public void GroupedTcpPorts_OrdersNetworkExposedFirstAndIgnoresUdp()
+    {
+        var localSvc = MakeSession("ollama:20:1000", "ollama", "Ollama", AgentKind.Service, 20, "ollama.exe") with
+        {
+            Ports =
+            [
+                new PortView("tcp", "127.0.0.1", 11435, AddressClass.Loopback, 20),
+                new PortView("udp", "127.0.0.1", 5353, AddressClass.Loopback, 20),
+            ],
+        };
+        var netSvc = MakeSession("termflow:21:1000", "termflow", "TermFlow Agent IDE", AgentKind.Service, 21, "TermFlow Agent IDE.exe") with
+        {
+            Ports =
+            [
+                new PortView("tcp", "127.0.0.1", 59041, AddressClass.Loopback, 21),
+                new PortView("tcp", "0.0.0.0", 47321, AddressClass.Any, 21),
+            ],
+        };
+        var scan = MakeScan([localSvc, netSvc]);
+
+        var grouped = PanelRows.GroupedTcpPorts(scan);
+        Assert.Equal(2, grouped.Count);
+        Assert.Equal(netSvc.Key, grouped[0].Session.Key);
+        Assert.Equal(47321, grouped[0].Ports[0].Port);
+        Assert.Equal(59041, grouped[0].Ports[1].Port);
+        Assert.Single(grouped[1].Ports);
+        Assert.Equal(11435, grouped[1].Ports[0].Port);
+    }
 }
