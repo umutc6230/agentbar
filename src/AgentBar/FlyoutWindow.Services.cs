@@ -227,7 +227,7 @@ public sealed partial class FlyoutWindow
         // Concise metadata
         sp.Children.Add(Theme.Text(L.T(
             $"PID {s.RootPid} · {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} önce başladı · {s.Processes.Count} süreç · CPU {PanelRows.Cpu(s.Cpu)}",
-            $"PID {s.RootPid} · started {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} ago · {s.Processes.Count} procs · CPU {PanelRows.Cpu(s.Cpu)}"),
+            $"PID {s.RootPid} · started {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} ago · {s.Processes.Count} {(s.Processes.Count == 1 ? "proc" : "procs")} · CPU {PanelRows.Cpu(s.Cpu)}"),
             10.5, Theme.Tertiary).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
 
         // Inline confirmation or compact action bar

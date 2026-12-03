@@ -21,6 +21,8 @@ public sealed partial class FlyoutWindow
     enum DetailsTab { Activity, Settings, Hooks, Ai, About }
     DetailsTab detailsTab;
     bool restoreTabFocus;
+    bool showProcPicker;
+    bool showAdvancedSettings;
 
     // MARK: AI settings
 
@@ -238,8 +240,8 @@ public sealed partial class FlyoutWindow
     FrameworkElement PreferenceRow(string title, string? preference, (string? Value, string Label)[] options,
         Func<Settings, string?, Settings> change)
     {
-        var section = new StackPanel { Margin = new Thickness(12, 2, 12, 6) };
-        section.Children.Add(Theme.Text(title, 11.5, Theme.Primary));
+        var section = new StackPanel { Margin = new Thickness(0, 2, 0, 6) };
+        section.Children.Add(Theme.Text(title, 11.5, Theme.Primary, FontWeights.Medium));
         var choices = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
         var preferred = options.Any(option => option.Value == preference) ? preference : null;
         foreach (var (value, label) in options)
@@ -266,17 +268,92 @@ public sealed partial class FlyoutWindow
         return section;
     }
 
+    static Border SectionCard(string? heading, StackPanel body)
+    {
+        var wrap = new StackPanel();
+        if (heading != null)
+            wrap.Children.Add(Caps(heading).With(t => t.Margin = new Thickness(0, 0, 0, 6)));
+        wrap.Children.Add(body);
+        return new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(10, 4, 10, 4),
+            Background = Theme.Fg(0.035), BorderBrush = Theme.Fg(0.08), BorderThickness = new Thickness(1),
+            Child = wrap,
+        };
+    }
+
+    static FrameworkElement SwitchRow(string label, string? hint, bool value, Action<bool> onChange)
+    {
+        var sp = new StackPanel { Margin = new Thickness(0, 3, 0, 3) };
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(Theme.Text(label, 11.5, Theme.Primary).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextWrapping = TextWrapping.Wrap; }));
+        var sw = PanelWindow.Switch(value, onChange);
+        sw.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(sw, 1);
+        row.Children.Add(sw);
+        sp.Children.Add(row);
+        if (hint != null)
+            sp.Children.Add(Theme.Text(hint, 10.5, Theme.Tertiary).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 2, 0, 0); }));
+        return sp;
+    }
+
+    static Border PillChip(string text, bool active, Action onClick, string? tooltip = null)
+    {
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(5), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 3, 4, 0),
+            Cursor = Cursors.Hand,
+            Background = active ? Theme.Accent : Theme.Fg(0.07),
+            BorderBrush = active ? Theme.Accent : Theme.Fg(0.14),
+            BorderThickness = new Thickness(1),
+            Child = Theme.Text(text, 10.5, active ? Brushes.White : Theme.Primary, active ? FontWeights.SemiBold : FontWeights.Normal),
+        };
+        if (tooltip != null) b.ToolTip = tooltip;
+        System.Windows.Automation.AutomationProperties.SetName(b, text);
+        BindAction(b, onClick);
+        return b;
+    }
+
+    void ToggleProtectedImage(string image)
+    {
+        var list = watcher.Settings.ProtectedImages.ToList();
+        var idx = list.FindIndex(x => string.Equals(x, image, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0) list.RemoveAt(idx);
+        else list.Add(image);
+        watcher.Settings = watcher.Settings with { ProtectedImages = list };
+        SaveSettings();
+        Render();
+    }
+
     void DetailsPage(StackPanel into)
     {
         if (detailsTab == DetailsTab.Activity)
         {
-            into.Children.Add(Caps(L.T("Son 12 işlem", "Last 12 actions")).With(t => t.Margin = new Thickness(12, 4, 12, 4)));
+            var logBody = new StackPanel();
             var log = Audit.Read().Where(e => e.Result != "started").OrderByDescending(e => e.AtUtc).Take(12).ToList();
-            if (log.Count == 0) into.Children.Add(Note(L.T("Henüz müdahale yok.", "No actions yet.")));
+            if (log.Count == 0)
+                logBody.Children.Add(Theme.Text(L.T("Henüz müdahale yok.", "No actions yet."), 11.5, Theme.Secondary));
             foreach (var e in log)
-                into.Children.Add(Theme.Text($"{e.AtUtc.ToLocalTime():dd.MM HH:mm}  {e.Image} {e.Pid}  {(e.Result == "Success" ? L.T("Başarılı", "Success") : e.Result)}", 11, e.Result == "Success" ? Theme.Secondary : Theme.Warn)
-                    .With(t => { t.Margin = new Thickness(12, 1, 12, 1); t.ToolTip = e.Detail; t.TextTrimming = TextTrimming.CharacterEllipsis; }));
-            var acts = new WrapPanel { Margin = new Thickness(6, 4, 6, 0) };
+            {
+                var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var left = Theme.Text($"{e.AtUtc.ToLocalTime():dd.MM HH:mm}  {e.Image} ({e.Pid})", 11, Theme.Primary)
+                    .With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = e.Detail; });
+                row.Children.Add(left);
+                var ok = e.Result == "Success";
+                var status = Theme.Text(ok ? L.T("✓ Başarılı", "✓ Success") : e.Result, 10.5, ok ? Theme.Secondary : Theme.Warn)
+                    .With(t => t.Margin = new Thickness(6, 0, 0, 0));
+                Grid.SetColumn(status, 1);
+                row.Children.Add(status);
+                logBody.Children.Add(row);
+            }
+            into.Children.Add(SectionCard(L.T("Son 12 işlem", "Last 12 actions"), logBody));
+
+            var toolsBody = new StackPanel();
+            var acts = new WrapPanel { Margin = new Thickness(-6, 0, -6, 0) };
             acts.Children.Add(Button(L.T("Geçici dosyalar...", "Temporary files..."), () => Open(Page.Temp, null), Theme.Accent));
             acts.Children.Add(Button(L.T("JSON aktar", "Export JSON"), () => { outcome = Export.Write(watcher, json: true); Render(); }, Theme.Accent));
             acts.Children.Add(Button(L.T("CSV aktar", "Export CSV"), () => { outcome = Export.Write(watcher, json: false); Render(); }, Theme.Accent));
@@ -284,12 +361,12 @@ public sealed partial class FlyoutWindow
             {
                 System.IO.Directory.CreateDirectory(AppData.Dir);
                 Process.Start(new ProcessStartInfo("explorer.exe", AppData.Dir) { UseShellExecute = true });
-            }, Theme.Accent));
+            }, Theme.Secondary));
             if (!confirmPurge)
-                acts.Children.Add(Button(L.T("Geçmişi sil...", "Clear history..."), () => { confirmPurge = true; Render(); }, Theme.Accent));
+                acts.Children.Add(Button(L.T("Geçmişi sil...", "Clear history..."), () => { confirmPurge = true; Render(); }, Theme.Hot));
             else
             {
-                acts.Children.Add(Theme.Text(L.T("Tüm etkinlik silinsin mi?", "Delete all activity?"), 11.5, Theme.Warn).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.Margin = new Thickness(6, 0, 4, 0); }));
+                acts.Children.Add(Theme.Text(L.T("Tüm etkinlik silinsin mi?", "Delete all activity?"), 11, Theme.Warn).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.Margin = new Thickness(6, 0, 4, 0); }));
                 acts.Children.Add(Button(L.T("Vazgeç", "Cancel"), () => { confirmPurge = false; Render(); }));
                 acts.Children.Add(Button(L.T("Sil", "Delete"), () =>
                 {
@@ -299,163 +376,270 @@ public sealed partial class FlyoutWindow
                     Render();
                 }, Theme.Hot));
             }
-            into.Children.Add(acts);
-            if (outcome != null && page == Page.Details) into.Children.Add(Note(outcome, Theme.Tertiary, 11));
+            toolsBody.Children.Add(acts);
+            if (outcome != null && page == Page.Details)
+                toolsBody.Children.Add(Theme.Text(outcome, 11, Theme.Tertiary).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
+            into.Children.Add(SectionCard(L.T("Araçlar ve dışa aktar", "Tools & export"), toolsBody));
         }
         if (detailsTab == DetailsTab.Settings)
         {
-            into.Children.Add(Caps(L.T("Ayarlar", "Settings")).With(t => t.Margin = new Thickness(12, 2, 12, 4)));
             var automatic = L.T("Otomatik (Windows)", "Automatic (Windows)");
-            into.Children.Add(PreferenceRow(L.T("Arayüz dili", "Display language"), watcher.Settings.Language,
+
+            // Card 1: Display & language
+            var appearanceBody = new StackPanel();
+            appearanceBody.Children.Add(PreferenceRow(L.T("Arayüz dili", "Display language"), watcher.Settings.Language,
                 [(null, automatic), ("tr", "Türkçe"), ("en", "English")],
                 (settings, value) => settings with { Language = value }));
-            into.Children.Add(PreferenceRow(L.T("Tema", "Theme"), watcher.Settings.Appearance,
+            appearanceBody.Children.Add(PreferenceRow(L.T("Tema", "Theme"), watcher.Settings.Appearance,
                 [(null, automatic), ("light", L.T("Açık", "Light")), ("dark", L.T("Koyu", "Dark"))],
                 (settings, value) => settings with { Appearance = value }));
-            var notify = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 2, 12, 2) };
-            notify.Children.Add(Theme.Text(L.T("Kalıntı bildirimleri", "Leftover notifications"), 11.5, Theme.Primary));
-            notify.Children.Add(PanelWindow.Switch(watcher.Settings.Notifications, on =>
-            {
-                watcher.Settings = watcher.Settings with { Notifications = on };
-                SaveSettings();
-                Render();
-            }));
-            into.Children.Add(notify);
-
-            var autoIdleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
-            autoIdleRow.Children.Add(Theme.Text(L.T("Boştakileri geri sayımla kapat", "Auto-close idle (countdown)"), 11.5, Theme.Primary));
-            autoIdleRow.Children.Add(PanelWindow.Switch(watcher.Settings.AutoCloseIdle, on =>
-            {
-                watcher.Settings = watcher.Settings with { AutoCloseIdle = on };
-                SaveSettings();
-                Render();
-            }));
-            into.Children.Add(autoIdleRow);
-            into.Children.Add(Note(L.T("Eşiği geçen boşta oturumlar için geri sayımlı bildirim çıkar; İptal demezsen nazikçe kapatır.",
-                "Shows a countdown notice for idle sessions; closes gently unless you click Cancel."), Theme.Tertiary, 10.5));
-
-            if (watcher.Settings.AutoCloseIdle)
-            {
-                var autoSvcRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 4, 12, 2) };
-                autoSvcRow.Children.Add(Theme.Text(L.T("Boştaki servisleri de dahil et", "Include idle services"), 11.5, Theme.Primary));
-                autoSvcRow.Children.Add(PanelWindow.Switch(watcher.Settings.AutoCloseServices, on =>
-                {
-                    watcher.Settings = watcher.Settings with { AutoCloseServices = on };
-                    SaveSettings();
-                    Render();
-                }));
-                into.Children.Add(autoSvcRow);
-
-                into.Children.Add(Theme.Text(L.T("Boşta eşiği (dk) / Geri sayım (sn) (ör. 45 / 60):", "Idle threshold (min) / Countdown (sec) (e.g. 45 / 60):"), 11, Theme.Secondary)
-                    .With(t => { t.Margin = new Thickness(12, 4, 12, 2); t.TextWrapping = TextWrapping.Wrap; }));
-                into.Children.Add(EditBox($"{watcher.Settings.AutoCloseIdleMinutes} / {watcher.Settings.AutoCloseCountdownSeconds}", text =>
-                {
-                    var parts = text.Split(['/', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    var mins = parts.Length > 0 && int.TryParse(parts[0], out var m) ? Math.Clamp(m, 5, 1440) : watcher.Settings.AutoCloseIdleMinutes;
-                    var secs = parts.Length > 1 && int.TryParse(parts[1], out var s) ? Math.Clamp(s, 10, 300) : watcher.Settings.AutoCloseCountdownSeconds;
-                    watcher.Settings = watcher.Settings with { AutoCloseIdleMinutes = mins, AutoCloseCountdownSeconds = secs };
-                }));
-            }
-
-            into.Children.Add(Theme.Text(L.T("Dokunulmayacaklar (ajan, servis veya imaj, virgülle; ör. Ollama, Claude Code):", "Never auto-close (agent, service or image, comma separated; e.g. Ollama, Claude Code):"), 11, Theme.Secondary)
-                .With(t => { t.Margin = new Thickness(12, 6, 12, 2); t.TextWrapping = TextWrapping.Wrap; }));
-            into.Children.Add(EditBox(string.Join(", ", watcher.Settings.AutoCloseExempt ?? []), text =>
-                watcher.Settings = watcher.Settings with { AutoCloseExempt = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList() }));
-            into.Children.Add(Theme.Text(L.T("Ek korunan süreçler (virgülle):", "Also protect these images (comma separated):"), 11, Theme.Secondary)
-                .With(t => t.Margin = new Thickness(12, 6, 12, 2)));
-            var box = new TextBox
-            {
-                Text = string.Join(", ", watcher.Settings.ProtectedImages), Margin = new Thickness(12, 0, 12, 2), FontSize = 11.5,
-                Background = Theme.Fg(0.06), Foreground = Theme.Primary, BorderBrush = Theme.PanelBorder, Padding = new Thickness(4, 2, 4, 2),
-            };
-            // a never-activated window cannot take typing: let this one box activate it while editing
-            box.PreviewMouseDown += (_, _) => { Native.Activate(this); box.Focus(); };
-            box.LostKeyboardFocus += (_, _) =>
-            {
-                var list = box.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                watcher.Settings = watcher.Settings with { ProtectedImages = list };
-                SaveSettings();
-            };
-            into.Children.Add(box);
-
-            into.Children.Add(Theme.Text(L.T("Kendi ajanların (imaj=Ad, virgülle; ör. aider.exe=Aider):", "Your own agents (image=Name, comma separated; e.g. aider.exe=Aider):"), 11, Theme.Secondary)
-                .With(t => { t.Margin = new Thickness(12, 6, 12, 2); t.TextWrapping = TextWrapping.Wrap; }));
-            into.Children.Add(EditBox(string.Join(", ", watcher.Settings.CustomAgents ?? []), text =>
-                watcher.Settings = watcher.Settings with { CustomAgents = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList() }));
-
-            into.Children.Add(Theme.Text(L.T("Geçici dosya temizliğine eklenecek klasörler (virgülle; ör. C:\\tmp\\agent-runs):", "Extra folders for temporary-file cleanup (comma separated):"), 11, Theme.Secondary)
-                .With(t => { t.Margin = new Thickness(12, 6, 12, 2); t.TextWrapping = TextWrapping.Wrap; }));
-            into.Children.Add(EditBox(string.Join(", ", watcher.Settings.TempFolders ?? []), text =>
-                watcher.Settings = watcher.Settings with { TempFolders = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList() }));
-
-            var wsl = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
-            wsl.Children.Add(Theme.Text(L.T("WSL içindeki ajanları göster", "Show agents inside WSL"), 11.5, Theme.Primary));
-            wsl.Children.Add(PanelWindow.Switch(watcher.Settings.Wsl, on =>
-            {
-                watcher.Settings = watcher.Settings with { Wsl = on };
-                SaveSettings();
-                watcher.ScanNow();
-                Render();
-            }));
-            into.Children.Add(wsl);
-            into.Children.Add(Note(L.T("Yalnız çalışan WSL dağıtımları taranır. İşlem salt okunurdur.", "Only running WSL distributions are scanned. The scan is read-only."), Theme.Tertiary, 10.5));
-            var monitors = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
-            monitors.Children.Add(Theme.Text(L.T("Tüm monitörlerde göster", "Show on every monitor"), 11.5, Theme.Primary));
-            monitors.Children.Add(PanelWindow.Switch(watcher.Settings.AllMonitors, on =>
+            appearanceBody.Children.Add(SwitchRow(L.T("Tüm monitörlerde göster", "Show on every monitor"), null, watcher.Settings.AllMonitors, on =>
             {
                 watcher.Settings = watcher.Settings with { AllMonitors = on };
                 SaveSettings();
                 Screens.Apply();
                 Render();
             }));
-            into.Children.Add(monitors);
-            var awake = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 6, 12, 2) };
-            awake.Children.Add(Theme.Text(L.T("Ajan çalışırken uykuya geçme", "Stay awake while an agent works"), 11.5, Theme.Primary));
-            awake.Children.Add(PanelWindow.Switch(watcher.Settings.KeepAwake, on =>
+            into.Children.Add(SectionCard(L.T("Görünüm ve dil", "Display & language"), appearanceBody));
+
+            // Card 2: Auto-close idle
+            var autoBody = new StackPanel();
+            autoBody.Children.Add(SwitchRow(
+                L.T("Boştakileri geri sayımla kapat", "Auto-close idle (countdown)"),
+                L.T("Eşiği geçen boşta oturumlar için geri sayım çıkar; İptal demezsen nazikçe kapatır.",
+                    "Shows a countdown for idle sessions; closes gently unless you click Cancel."),
+                watcher.Settings.AutoCloseIdle, on =>
+                {
+                    watcher.Settings = watcher.Settings with { AutoCloseIdle = on };
+                    SaveSettings();
+                    Render();
+                }));
+
+            if (watcher.Settings.AutoCloseIdle)
             {
-                watcher.Settings = watcher.Settings with { KeepAwake = on };
+                autoBody.Children.Add(SwitchRow(
+                    L.T("Boştaki servisleri de dahil et", "Include idle services"),
+                    L.T("Aktif TCP bağlantısı veya GPU kullanımı olan servislere dokunulmaz.",
+                        "Services with active TCP connections or GPU use are never touched."),
+                    watcher.Settings.AutoCloseServices, on =>
+                    {
+                        watcher.Settings = watcher.Settings with { AutoCloseServices = on };
+                        SaveSettings();
+                        Render();
+                    }));
+
+                autoBody.Children.Add(Theme.Text(L.T("Boşta eşiği", "Idle threshold"), 11, Theme.Secondary).With(t => t.Margin = new Thickness(0, 4, 0, 1)));
+                var minRow = new WrapPanel();
+                foreach (var mins in new[] { 15, 30, 45, 60, 120 })
+                    minRow.Children.Add(PillChip(L.T($"{mins} dk", $"{mins}m"), watcher.Settings.AutoCloseIdleMinutes == mins, () =>
+                    {
+                        watcher.Settings = watcher.Settings with { AutoCloseIdleMinutes = mins };
+                        SaveSettings();
+                        Render();
+                    }));
+                autoBody.Children.Add(minRow);
+
+                autoBody.Children.Add(Theme.Text(L.T("Geri sayım süresi", "Countdown duration"), 11, Theme.Secondary).With(t => t.Margin = new Thickness(0, 5, 0, 1)));
+                var secRow = new WrapPanel();
+                foreach (var secs in new[] { 30, 60, 120 })
+                    secRow.Children.Add(PillChip(L.T($"{secs} sn", $"{secs}s"), watcher.Settings.AutoCloseCountdownSeconds == secs, () =>
+                    {
+                        watcher.Settings = watcher.Settings with { AutoCloseCountdownSeconds = secs };
+                        SaveSettings();
+                        Render();
+                    }));
+                autoBody.Children.Add(secRow);
+            }
+            into.Children.Add(SectionCard(L.T("Otomatik kapatma", "Auto-close idle"), autoBody));
+
+            // Card 3: Exclusions & protection (interactive running-process pickers)
+            var protectBody = new StackPanel();
+            var exemptList = (watcher.Settings.AutoCloseExempt ?? []).ToList();
+            var exemptSet = exemptList.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            protectBody.Children.Add(Theme.Text(L.T("Otomatik kapatmadan muaf (tıkla ekle/çıkar)", "Never auto-close (click to add/remove)"), 11, Theme.Secondary));
+            var exemptChips = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
+            foreach (var item in exemptList)
+                exemptChips.Children.Add(PillChip($"🛡 {item} ×", true, () => ToggleServiceExempt(item),
+                    L.T("Muafiyetten kaldırmak için tıkla", "Click to remove from exempt list")));
+            if (exemptList.Count == 0)
+                exemptChips.Children.Add(Theme.Text(L.T("Henüz ekli yok.", "None added yet."), 10.5, Theme.Tertiary).With(t => t.Margin = new Thickness(0, 2, 0, 2)));
+            protectBody.Children.Add(exemptChips);
+
+            var runningNames = (watcher.Last?.Sessions ?? [])
+                .Select(s => s.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(n => !exemptSet.Contains(n))
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (runningNames.Count > 0)
+            {
+                protectBody.Children.Add(Theme.Text(L.T("Şu an açık olanlardan ekle:", "Add from currently running:"), 10.5, Theme.Tertiary).With(t => t.Margin = new Thickness(0, 4, 0, 1)));
+                var pickRow = new WrapPanel();
+                foreach (var name in runningNames)
+                    pickRow.Children.Add(PillChip($"+ {name}", false, () => ToggleServiceExempt(name),
+                        L.T($"{name} otomatik kapatmadan korunur", $"Protect {name} from auto-close")));
+                protectBody.Children.Add(pickRow);
+            }
+
+            protectBody.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 8, 0, 6)));
+
+            var protList = watcher.Settings.ProtectedImages.ToList();
+            var protSet = protList.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            protectBody.Children.Add(Theme.Text(L.T("Ek korunan süreçler (elle bile kapanmaz)", "Protected images (blocked even manually)"), 11, Theme.Secondary));
+            var protChips = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
+            foreach (var img in protList)
+                protChips.Children.Add(PillChip($"🔒 {img} ×", true, () => ToggleProtectedImage(img),
+                    L.T("Korumayı kaldırmak için tıkla", "Click to unprotect")));
+            if (protList.Count == 0)
+                protChips.Children.Add(Theme.Text(L.T("Ek korunan süreç yok.", "No extra protected images."), 10.5, Theme.Tertiary).With(t => t.Margin = new Thickness(0, 2, 0, 2)));
+            protectBody.Children.Add(protChips);
+
+            var procPickerBtn = Button(showProcPicker ? L.T("Süreç listesini gizle", "Hide running processes") : L.T("Çalışan süreçlerden seç...", "Pick from running processes..."),
+                () => { showProcPicker = !showProcPicker; Render(); }, Theme.Accent)
+                .With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-7, 3, 0, 0); });
+            protectBody.Children.Add(procPickerBtn);
+
+            if (showProcPicker)
+            {
+                var runningImages = (watcher.Last?.Sessions ?? [])
+                    .SelectMany(s => s.Processes.Select(p => p.Image))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Where(img => !protSet.Contains(img))
+                    .OrderBy(img => img, StringComparer.OrdinalIgnoreCase)
+                    .Take(16)
+                    .ToList();
+                var imgRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
+                foreach (var img in runningImages)
+                    imgRow.Children.Add(PillChip($"+ {img}", false, () => ToggleProtectedImage(img)));
+                if (runningImages.Count == 0)
+                    imgRow.Children.Add(Theme.Text(L.T("Eklenebilecek ajan/servis süreci yok.", "No other running agent/service images."), 10.5, Theme.Tertiary));
+                protectBody.Children.Add(imgRow);
+
+                var addBox = new TextBox
+                {
+                    Text = "", Margin = new Thickness(0, 4, 0, 0), FontSize = 11,
+                    Background = Theme.Fg(0.06), Foreground = Theme.Primary, BorderBrush = Theme.PanelBorder, Padding = new Thickness(5, 3, 5, 3),
+                    ToolTip = L.T("İmaj adı yazıp Enter'a bas (ör. node.exe)", "Type an image name and press Enter (e.g. node.exe)"),
+                };
+                addBox.PreviewMouseDown += (_, _) => { Native.Activate(this); addBox.Focus(); };
+                addBox.KeyDown += (_, e) =>
+                {
+                    if (e.Key != Key.Enter) return;
+                    var v = addBox.Text.Trim();
+                    if (v.Length > 0 && !protSet.Contains(v)) ToggleProtectedImage(v);
+                    e.Handled = true;
+                };
+                protectBody.Children.Add(Theme.Text(L.T("Elle ekle (imaj adı + Enter):", "Add manually (image name + Enter):"), 10.5, Theme.Tertiary).With(t => t.Margin = new Thickness(0, 4, 0, 0)));
+                protectBody.Children.Add(addBox);
+            }
+            into.Children.Add(SectionCard(L.T("Dokunulmayacaklar ve koruma", "Exclusions & protection"), protectBody));
+
+
+            // Card 4: Notifications & system
+            var sysBody = new StackPanel();
+            sysBody.Children.Add(SwitchRow(L.T("Kalıntı bildirimleri", "Leftover notifications"), null, watcher.Settings.Notifications, on =>
+            {
+                watcher.Settings = watcher.Settings with { Notifications = on };
                 SaveSettings();
-                watcher.ScanNow();
                 Render();
             }));
-            into.Children.Add(awake);
+            sysBody.Children.Add(SwitchRow(
+                L.T("Ajan çalışırken uykuya geçme", "Stay awake while an agent works"),
+                L.T("Yalnız bir ajan CPU kullanırken uyku engellenir; ekran kapanabilir.",
+                    "Blocks sleep only while an agent uses CPU; the display may still turn off."),
+                watcher.Settings.KeepAwake, on =>
+                {
+                    watcher.Settings = watcher.Settings with { KeepAwake = on };
+                    SaveSettings();
+                    watcher.ScanNow();
+                    Render();
+                }));
+            sysBody.Children.Add(SwitchRow(
+                L.T("WSL içindeki ajanları göster", "Show agents inside WSL"),
+                L.T("Yalnız çalışan WSL dağıtımları taranır (salt okunur).",
+                    "Only running WSL distributions are scanned (read-only)."),
+                watcher.Settings.Wsl, on =>
+                {
+                    watcher.Settings = watcher.Settings with { Wsl = on };
+                    SaveSettings();
+                    watcher.ScanNow();
+                    Render();
+                }));
+            into.Children.Add(SectionCard(L.T("Bildirimler ve sistem", "Notifications & system"), sysBody));
+
+            // Card 5: Advanced (collapsible)
+            var advBody = new StackPanel();
+            advBody.Children.Add(Button(showAdvancedSettings ? L.T("Gelişmiş ayarları gizle", "Hide advanced settings") : L.T("Gelişmiş ayarlar (özel ajanlar, geçici klasörler)...", "Advanced (custom agents, temp folders)..."),
+                () => { showAdvancedSettings = !showAdvancedSettings; Render(); }, Theme.Secondary)
+                .With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-7, -2, 0, -2); }));
+            if (showAdvancedSettings)
+            {
+                advBody.Children.Add(Theme.Text(L.T("Kendi ajanların (imaj=Ad, virgülle; ör. aider.exe=Aider):", "Your own agents (image=Name, comma separated; e.g. aider.exe=Aider):"), 10.5, Theme.Secondary)
+                    .With(t => { t.Margin = new Thickness(0, 6, 0, 2); t.TextWrapping = TextWrapping.Wrap; }));
+                advBody.Children.Add(EditBox(string.Join(", ", watcher.Settings.CustomAgents ?? []), text =>
+                    watcher.Settings = watcher.Settings with { CustomAgents = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList() })
+                    .With(b => b.Margin = new Thickness(0, 0, 0, 2)));
+
+                advBody.Children.Add(Theme.Text(L.T("Geçici dosya temizliğine eklenecek klasörler (virgülle):", "Extra folders for temp-file cleanup (comma separated):"), 10.5, Theme.Secondary)
+                    .With(t => { t.Margin = new Thickness(0, 6, 0, 2); t.TextWrapping = TextWrapping.Wrap; }));
+                advBody.Children.Add(EditBox(string.Join(", ", watcher.Settings.TempFolders ?? []), text =>
+                    watcher.Settings = watcher.Settings with { TempFolders = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList() })
+                    .With(b => b.Margin = new Thickness(0, 0, 0, 2)));
+            }
+            into.Children.Add(SectionCard(null, advBody));
+
             if (outcome != null) into.Children.Add(Note(outcome, Theme.Warn));
-            into.Children.Add(Note(L.T("Yalnız bir ajan çalışırken (CPU kullanırken) uyku engellenir; ekran kapanabilir. İş bitince ya da AgentBar kapanınca serbest bırakılır.",
-                "Sleep is blocked only while an agent works (uses CPU); the display may still turn off. Released when work stops or AgentBar quits."), Theme.Tertiary, 10.5));
         }
         if (detailsTab == DetailsTab.Hooks)
         {
-            into.Children.Add(Caps(L.T("Ajan hook'ları", "Agent hooks")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));
-            into.Children.Add(Note(L.T("Kurulursa ajan onay beklediğinde haber verir ve proje klasörünü gösterir. Ayar dosyası yedeklenir (.agentbar.bak), mevcut hook'ların korunur. Her araç çağrısında çalışmaz.",
-                "Tells you when an agent waits for you and shows its project folder. The settings file is backed up (.agentbar.bak); your hooks stay. Never runs on every tool call."), Theme.Secondary, 11));
+            var introBody = new StackPanel();
+            introBody.Children.Add(Theme.Text(L.T("Kurulursa ajan onay beklediğinde haber verir ve proje klasörünü gösterir. Ayar dosyası yedeklenir (.agentbar.bak), mevcut hook'ların korunur.",
+                "Notifies you when an agent waits for approval and shows its project folder. Settings are backed up (.agentbar.bak); your existing hooks stay intact."), 11, Theme.Secondary)
+                .With(t => t.TextWrapping = TextWrapping.Wrap));
+            into.Children.Add(SectionCard(L.T("Ajan hook'ları", "Agent hooks"), introBody));
+
             foreach (var t in HookInstaller.Targets)
             {
-                var row = new DockPanel { Margin = new Thickness(12, 1, 6, 1), LastChildFill = true };
                 var on = HookInstaller.Installed(t.Path);
                 var exists = System.IO.File.Exists(t.Path) || System.IO.Directory.Exists(System.IO.Path.GetDirectoryName(t.Path));
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var left = new StackPanel();
+                left.Children.Add(Theme.Text(t.Name, 12, Theme.Primary, FontWeights.SemiBold));
+                left.Children.Add(Theme.Text(on ? L.T("● Kurulu", "● Installed") : exists ? L.T("○ Kurulabilir", "○ Available") : L.T("Araç bulunamadı", "Tool not found"),
+                    10.5, on ? Theme.Accent : Theme.Tertiary));
+                row.Children.Add(left);
                 var btn = on
-                    ? Button(L.T("Kaldır", "Remove"), () => { outcome = HookInstaller.Uninstall(t); Render(); }, Theme.Accent)
+                    ? Button(L.T("Kaldır", "Remove"), () => { outcome = HookInstaller.Uninstall(t); Render(); }, Theme.Hot)
                     : Button(L.T("Kur", "Install"), () => { outcome = HookInstaller.Install(t, Environment.ProcessPath ?? "AgentBar.exe"); Render(); }, Theme.Accent, exists);
-                DockPanel.SetDock(btn, Dock.Right);
+                btn.Margin = new Thickness(6, 0, -6, 0);
+                Grid.SetColumn(btn, 1);
                 row.Children.Add(btn);
-                row.Children.Add(Theme.Text(t.Name + "  " + (on ? L.T("· kurulu", "· installed") : exists ? L.T("· kurulabilir", "· available") : L.T("· araç bulunamadı", "· tool not found")), 11.5,
-                    on ? Theme.Primary : Theme.Secondary).With(x => x.VerticalAlignment = VerticalAlignment.Center));
-                into.Children.Add(row);
+                var sp = new StackPanel();
+                sp.Children.Add(row);
+                into.Children.Add(SectionCard(null, sp));
             }
             if (outcome != null && page == Page.Details) into.Children.Add(Note(outcome, Theme.Tertiary, 11));
         }
         if (detailsTab == DetailsTab.Ai) AiSection(into);
         if (detailsTab == DetailsTab.About)
         {
-            into.Children.Add(Caps(L.T("Hakkında", "About")).With(t => t.Margin = new Thickness(12, 2, 12, 2)));
-            into.Children.Add(Note($"AgentBar {Program.Version} · Apache-2.0", Theme.Secondary, 11));
-            into.Children.Add(Note(L.T("Ürün sahibi: Umut Çelik", "Product Owner: Umut Çelik"), Theme.Primary, 11.5));
-            var links = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 0) };
+            var prodBody = new StackPanel();
+            prodBody.Children.Add(Theme.Text($"AgentBar {Program.Version} · Apache-2.0", 12, Theme.Primary, FontWeights.SemiBold));
+            prodBody.Children.Add(Theme.Text(L.T("Ürün sahibi: Umut Çelik", "Product Owner: Umut Çelik"), 11.5, Theme.Secondary).With(t => t.Margin = new Thickness(0, 3, 0, 4)));
+            var links = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-7, 0, 0, -2) };
             links.Children.Add(Button("X @umutc6230", () => Theme.Open("https://x.com/umutc6230"), Theme.Accent));
             links.Children.Add(Button("GitHub umutc6230", () => Theme.Open("https://github.com/umutc6230"), Theme.Accent));
-            into.Children.Add(links);
-            into.Children.Add(Note(L.T("Süreçler yerel olarak taranır. Telemetri gönderilmez. İsteğe bağlı AI özelliği OpenRouter kullanır ve API anahtarını ortamdan veya yerel kasadan okuyabilir. Aktarılan oturum alanları AI sekmesinde listelenir.",
-                "Process scans run locally. No telemetry is sent. Optional AI uses OpenRouter and can read its API key from the environment or local vault. See the AI tab for the session fields sent."), Theme.Tertiary, 10.5));
+            prodBody.Children.Add(links);
+            into.Children.Add(SectionCard(L.T("Hakkında", "About"), prodBody));
+
+            var privBody = new StackPanel();
+            privBody.Children.Add(Theme.Text(L.T("Süreçler yerel olarak taranır. Telemetri gönderilmez. İsteğe bağlı AI özelliği OpenRouter kullanır ve API anahtarını ortamdan veya yerel kasadan (DPAPI) okuyabilir.",
+                "Process scans run locally. No telemetry is sent. Optional AI uses OpenRouter and reads its API key from the environment or local DPAPI vault."), 11, Theme.Secondary)
+                .With(t => t.TextWrapping = TextWrapping.Wrap));
+            into.Children.Add(SectionCard(L.T("Gizlilik", "Privacy"), privBody));
         }
     }
 }

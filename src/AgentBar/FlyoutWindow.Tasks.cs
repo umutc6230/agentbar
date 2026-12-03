@@ -31,68 +31,222 @@ public sealed partial class FlyoutWindow
         var all = bulk == Bulk.Confirm ? bulkTargets : PanelRows.BulkIdle(scan, watcher.IdleFor, watcher.HookFor);
         if (bulk == Bulk.None)
             foreach (var session in all)
-                if (bulkSeen.Add(session.Key) && !PanelRows.PreSelected(watcher.IdleFor(session.Key)))
+                if (bulkSeen.Add(session.Key) && (!PanelRows.PreSelected(watcher.IdleFor(session.Key)) || AutoIdleTracker.IsExempt(session, watcher.Settings)))
                     bulkSkip.Add(session.Key);
-        var limit = PanelRows.Age(PanelRows.BulkIdleAfter);
-        into.Children.Add(Note(L.T($"Tüm ajanlarda 5 dk'dan uzun süredir CPU kullanmayan oturumlar. {limit}'dan uzun boşta olanlar işaretli gelir; kalmasını istediklerinin işaretini kaldır.",
-            $"Sessions of every agent with no CPU use for 5+ minutes. Those idle for over {limit} come ticked; untick the ones to keep."), Theme.Tertiary, 11));
+
+        var chosen = bulk == Bulk.Confirm ? bulkTargets : all.Where(s => !bulkSkip.Contains(s.Key)).ToList();
+        into.Children.Add(IdleSummaryCard(all, chosen));
+
         if (all.Count == 0 && bulk != Bulk.Done)
         {
-            into.Children.Add(Note(L.T("Şu an boşta oturum yok. Bir oturum 5 dk CPU kullanmayınca burada görünür (AgentBar o süre boyunca açık olmalı).",
-                "No idle sessions right now. A session shows up here after 5 minutes without CPU use (while AgentBar runs).")));
+            var empty = new Border
+            {
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(10, 4, 10, 4),
+                Background = Theme.Fg(0.03), BorderBrush = Theme.Fg(0.08), BorderThickness = new Thickness(1),
+                Child = new StackPanel
+                {
+                    Children =
+                    {
+                        Theme.Text(L.T("✓ Şu an boşta ajan oturumu yok.", "✓ No idle agent sessions right now."), 12, Theme.Primary, FontWeights.SemiBold),
+                        Theme.Text(L.T("Bir oturum 5 dk boyunca CPU kullanmayınca (ve onay beklemiyorsa) burada görünür.",
+                            "A session appears here after 5 minutes without CPU use (and not waiting for input)."), 11, Theme.Secondary)
+                            .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 3, 0, 0); }),
+                    },
+                },
+            };
+            into.Children.Add(empty);
             return;
         }
+
         foreach (var s in all)
+            into.Children.Add(IdleSessionCard(scan, s, bulk == Bulk.Confirm || !bulkSkip.Contains(s.Key)));
+
+        into.Children.Add(IdleActionCard(chosen));
+    }
+
+    FrameworkElement IdleSummaryCard(List<SessionView> all, List<SessionView> chosen)
+    {
+        var box = new Border
         {
-            var on = bulk == Bulk.Confirm || !bulkSkip.Contains(s.Key);
-            var idle = watcher.IdleFor(s.Key) ?? TimeSpan.Zero;
-            var row = new Grid { Margin = new Thickness(12, 3, 12, 3), Cursor = Cursors.Hand, Background = Brushes.Transparent };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition());
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(Theme.Text(on ? "☑" : "☐", 14, on ? Theme.Hot : Theme.Secondary).With(t => t.Margin = new Thickness(0, -1, 8, 0)));
-            var text = new StackPanel();
-            text.Children.Add(Theme.Text(s.Launcher is { } l ? $"{s.Name} · {l}" : s.Name, 12, Theme.Primary, FontWeights.SemiBold));
-            text.Children.Add(Theme.Text(L.T($"PID {s.RootPid} · {PanelRows.Age(idle)} boşta · {s.Processes.Count} süreç",
-                $"PID {s.RootPid} · idle {PanelRows.Age(idle)} · {s.Processes.Count} processes"), 11, Theme.Secondary));
-            Grid.SetColumn(text, 1);
-            row.Children.Add(text);
-            var ram = Theme.Text(L.Bytes(s.PrivateBytes), 12, Theme.Primary);
-            Grid.SetColumn(ram, 2);
-            row.Children.Add(ram);
-            System.Windows.Automation.AutomationProperties.SetName(row, (on ? L.T("Seçili ", "Selected ") : L.T("Seçili değil ", "Not selected ")) + s.Name + " " + s.RootPid);
-            var selectable = new Border { Child = row, Background = Brushes.Transparent };
-            if (bulk == Bulk.None)
-                BindAction(selectable, () => { if (!bulkSkip.Remove(s.Key)) bulkSkip.Add(s.Key); Render(); });
-            into.Children.Add(selectable);
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(10, 2, 10, 4),
+            Background = Theme.Fg(0.045), BorderBrush = Theme.PanelBorder, BorderThickness = new Thickness(1),
+        };
+        var sp = new StackPanel();
+        box.Child = sp;
+
+        var top = new Grid();
+        top.ColumnDefinitions.Add(new ColumnDefinition());
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = all.Count > 0
+            ? L.T($"{all.Count} boşta oturum · {chosen.Count} seçili", $"{all.Count} idle {(all.Count == 1 ? "session" : "sessions")} · {chosen.Count} selected")
+            : L.T("Boşta oturum yok", "No idle sessions");
+        top.Children.Add(Theme.Text(title, 12, all.Count > 0 ? Theme.Warn : Theme.Primary, FontWeights.SemiBold));
+        if (all.Count > 0)
+        {
+            var ram = Theme.Text(L.Bytes(all.Sum(s => s.PrivateBytes)), 11.5, Theme.Secondary);
+            Grid.SetColumn(ram, 1);
+            top.Children.Add(ram);
         }
-        var chosen = bulk == Bulk.Confirm ? bulkTargets : all.Where(s => !bulkSkip.Contains(s.Key)).ToList();
-        var box = new StackPanel { Margin = new Thickness(12, 6, 12, 2) };
+        sp.Children.Add(top);
+
+        var st = watcher.Settings;
+        var limit = PanelRows.Age(PanelRows.BulkIdleAfter);
+        var autoLine = st.AutoCloseIdle
+            ? L.T($"⏱ {st.AutoCloseIdleMinutes} dk boşta kalan ajanlar geri sayımla kapatılır.",
+                $"⏱ Agents idle for {st.AutoCloseIdleMinutes} min close with a countdown.")
+            : L.T($"⏱ Otomatik kapatma kapalı. {limit}+ boşta olanlar aşağıda hazır seçilir.",
+                $"⏱ Auto-close is off. Sessions idle {limit}+ come pre-selected below.");
+        sp.Children.Add(Theme.Text(autoLine, 11, st.AutoCloseIdle ? Theme.Accent : Theme.Tertiary)
+            .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 3, 0, 0); }));
+
+        var actions = new WrapPanel { Margin = new Thickness(-7, 4, 0, -2) };
+        if (!st.AutoCloseIdle)
+            actions.Children.Add(Button(L.T($"Oto-kapatmayı aç ({st.AutoCloseIdleMinutes} dk)", $"Enable auto-close ({st.AutoCloseIdleMinutes}m)"), () =>
+            {
+                watcher.Settings = watcher.Settings with { AutoCloseIdle = true };
+                SaveSettings();
+                Render();
+            }, Theme.Accent));
+        actions.Children.Add(Button(L.T("Ayarlar", "Settings"), OpenDetailsSettings, Theme.Secondary));
+        if (all.Count > 1 && bulk == Bulk.None)
+        {
+            var allSelected = chosen.Count == all.Count;
+            actions.Children.Add(Button(allSelected ? L.T("Seçimi temizle", "Clear selection") : L.T("Tümünü seç", "Select all"), () =>
+            {
+                if (allSelected) foreach (var s in all) bulkSkip.Add(s.Key);
+                else bulkSkip.Clear();
+                Render();
+            }, Theme.Secondary));
+        }
+        sp.Children.Add(actions);
+        return box;
+    }
+
+    FrameworkElement IdleSessionCard(ScanResult scan, SessionView s, bool on)
+    {
+        var idle = watcher.IdleFor(s.Key) ?? TimeSpan.Zero;
+        var exempt = AutoIdleTracker.IsExempt(s, watcher.Settings);
+        var hook = watcher.HookFor(s);
+
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 7, 10, 6), Margin = new Thickness(10, 3, 10, 3),
+            Background = on ? Theme.Fg(0.055) : Theme.Fg(0.025),
+            BorderBrush = on ? Theme.Fg(0.22) : Theme.Fg(0.08),
+            BorderThickness = new Thickness(1),
+            Cursor = bulk == Bulk.None ? Cursors.Hand : Cursors.Arrow,
+        };
+        var sp = new StackPanel();
+        card.Child = sp;
+
+        // Top row: checkbox + name (+ distinct launcher) + RAM
+        var top = new Grid();
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.ColumnDefinitions.Add(new ColumnDefinition());
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.Children.Add(Theme.Text(on ? "☑" : "☐", 14, on ? Theme.Hot : Theme.Tertiary)
+            .With(t => { t.Margin = new Thickness(0, -1, 7, 0); t.VerticalAlignment = VerticalAlignment.Center; }));
+
+        var titleBlock = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, ToolTip = s.Path };
+        titleBlock.Inlines.Add(new System.Windows.Documents.Run(s.Name) { FontSize = 12.5, Foreground = Theme.Primary, FontWeight = FontWeights.SemiBold });
+        if (s.Launcher is { } l && !string.Equals(l, s.Name, StringComparison.OrdinalIgnoreCase))
+            titleBlock.Inlines.Add(new System.Windows.Documents.Run($" · {l}") { FontSize = 11.5, Foreground = Theme.Secondary });
+        Grid.SetColumn(titleBlock, 1);
+        top.Children.Add(titleBlock);
+
+        var ram = Theme.Text(L.Bytes(s.PrivateBytes), 12, Theme.Primary, FontWeights.SemiBold)
+            .With(t => { t.Margin = new Thickness(8, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; });
+        Grid.SetColumn(ram, 2);
+        top.Children.Add(ram);
+        sp.Children.Add(top);
+
+        // Chips: idle duration, project, ports, exempt
+        var chips = new WrapPanel { Margin = new Thickness(21, 1, 0, 2) };
+        chips.Children.Add(Chip(L.T($"○ Boşta · {PanelRows.Age(idle)}", $"○ Idle · {PanelRows.Age(idle)}"),
+            PanelRows.PreSelected(idle) ? Severity.Warn : Severity.Info));
+        if (hook?.Project is { } proj)
+            chips.Children.Add(Chip("📁 " + proj, Severity.Info));
+        foreach (var p in s.Ports.Where(p => p.Proto == "tcp").OrderBy(p => p.Class == AddressClass.Loopback ? 1 : 0).ThenBy(p => p.Port).Take(2))
+            chips.Children.Add(Chip(p.Class == AddressClass.Loopback ? $":{p.Port}" : L.T($"⚠ :{p.Port}", $"⚠ :{p.Port}"),
+                p.Class == AddressClass.Loopback ? Severity.Info : Severity.Warn));
+        if (exempt)
+            chips.Children.Add(Chip(L.T("🛡 Korumalı", "🛡 Protected"), Severity.Info));
+        sp.Children.Add(chips);
+
+        // Meta line
+        sp.Children.Add(Theme.Text(L.T(
+            $"PID {s.RootPid} · {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} önce başladı · {s.Processes.Count} süreç",
+            $"PID {s.RootPid} · started {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} ago · {s.Processes.Count} {(s.Processes.Count == 1 ? "proc" : "procs")}"),
+            10.5, Theme.Tertiary).With(t => { t.Margin = new Thickness(21, 0, 0, 0); t.TextTrimming = TextTrimming.CharacterEllipsis; }));
+
+        if (bulk == Bulk.None)
+        {
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 2, 0, -2) };
+            actions.Children.Add(Button(L.T("Öne getir", "Show"), () =>
+            {
+                if (!Native.FocusLauncher(scan, s.Processes[0].Id)) { outcome = L.T("Bu oturumun penceresi bulunamadı.", "No window found for this session."); Render(); }
+            }, Theme.Accent));
+            actions.Children.Add(Button(exempt ? L.T("Korumayı kaldır", "Unprotect") : L.T("Koru", "Protect"), () =>
+            {
+                ToggleServiceExempt(s.Name);
+                if (!exempt) bulkSkip.Add(s.Key);
+                Render();
+            }, exempt ? Theme.Accent : Theme.Secondary));
+            sp.Children.Add(actions);
+
+            System.Windows.Automation.AutomationProperties.SetName(card, (on ? L.T("Seçili ", "Selected ") : L.T("Seçili değil ", "Not selected ")) + s.Name + " " + s.RootPid);
+            BindAction(card, () => { if (!bulkSkip.Remove(s.Key)) bulkSkip.Add(s.Key); Render(); });
+        }
+        return card;
+    }
+
+    FrameworkElement IdleActionCard(List<SessionView> chosen)
+    {
+        var box = new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(10, 6, 10, 4),
+            Background = Theme.Fg(0.04),
+            BorderBrush = bulk == Bulk.Confirm ? Theme.Hot : Theme.PanelBorder,
+            BorderThickness = new Thickness(1),
+        };
+        var sp = new StackPanel();
+        box.Child = sp;
         switch (bulk)
         {
             case Bulk.Running:
-                box.Children.Add(Theme.Text(L.T("Kapatılıyor...", "Closing..."), 12, Theme.Secondary));
+                sp.Children.Add(Theme.Text(L.T("Seçili oturumlar kapatılıyor...", "Closing selected sessions..."), 12, Theme.Secondary));
                 break;
             case Bulk.Done:
-                box.Children.Add(Theme.Text(bulkOutcome ?? "", 12, Theme.Primary).With(t => t.TextWrapping = TextWrapping.Wrap));
-                box.Children.Add(Button(L.T("Tamam", "OK"), () => { bulk = Bulk.None; Render(); }).With(b => b.HorizontalAlignment = HorizontalAlignment.Right));
+                sp.Children.Add(Theme.Text(bulkOutcome ?? "", 11.5, Theme.Primary).With(t => t.TextWrapping = TextWrapping.Wrap));
+                sp.Children.Add(Button(L.T("Tamam", "OK"), () => { bulk = Bulk.None; Render(); }).With(b => { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 4, -6, 0); }));
                 break;
             case Bulk.Confirm:
                 var size = L.Bytes(chosen.Sum(s => s.PrivateBytes));
-                box.Children.Add(Theme.Text(L.T($"{chosen.Count} oturum ve açtıkları süreçler kapanacak ({size}). Önce nazik kapatma denenir, kapanmayan zorla kapatılır. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
+                sp.Children.Add(Theme.Text(L.T($"{chosen.Count} oturum ve açtıkları süreçler kapanacak ({size}). Önce nazik kapatma denenir, kapanmayan zorla kapatılır. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
                     $"{chosen.Count} sessions and what they started will close ({size}). Gentle first, then forced. Unsaved work may be lost; this cannot be undone."),
-                    11.5, Theme.Warn).With(t => t.TextWrapping = TextWrapping.Wrap));
-                var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, -6, 0) };
+                    11, Theme.Warn).With(t => t.TextWrapping = TextWrapping.Wrap));
+                var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, -6, -2) };
                 btns.Children.Add(Button(L.T("Vazgeç", "Cancel"), () => { bulk = Bulk.None; Render(); }));
                 btns.Children.Add(Button(L.T($"{chosen.Count} oturumu kapat", $"Close {chosen.Count} sessions"), () => RunBulk(chosen), Theme.Hot, chosen.Count > 0));
-                box.Children.Add(btns);
+                sp.Children.Add(btns);
                 break;
             default:
-                box.Children.Add(Button(L.T($"Seçili {chosen.Count} oturumu kapat...", $"Close {chosen.Count} selected..."), () => { bulkTargets = chosen; bulk = Bulk.Confirm; Render(); }, Theme.Hot, chosen.Count > 0 && !Holding)
-                    .With(b => { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 0, -6, 0); }));
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var freed = L.Bytes(chosen.Sum(s => s.PrivateBytes));
+                row.Children.Add(Theme.Text(chosen.Count > 0
+                        ? L.T($"{chosen.Count} seçili · {freed} boşalır", $"{chosen.Count} selected · frees {freed}")
+                        : L.T("Kapatmak için oturum seç", "Select sessions to close"),
+                    11.5, chosen.Count > 0 ? Theme.Primary : Theme.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+                var closeBtn = Button(L.T("Kapat...", "Close..."), () => { bulkTargets = chosen; bulk = Bulk.Confirm; Render(); }, Theme.Hot, chosen.Count > 0 && !Holding)
+                    .With(b => b.Margin = new Thickness(6, 0, -6, 0));
+                Grid.SetColumn(closeBtn, 1);
+                row.Children.Add(closeBtn);
+                sp.Children.Add(row);
                 break;
         }
-        into.Children.Add(box);
+        return box;
     }
 
     void RunBulk(List<SessionView> chosen)
