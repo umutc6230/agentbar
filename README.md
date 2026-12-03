@@ -1,223 +1,303 @@
+<div align="center">
+
+<img src="assets/icon-256.png" alt="AgentBar icon" width="104">
+
 # AgentBar
 
-**See what your AI coding agents leave running, on the Windows taskbar.** One glance shows which agents
-(Claude Code, Codex, OpenCode, Gemini CLI, Ollama) are open, how much memory they use and which processes or
-ports outlived their session. Hover for the process tree, ports and leftover candidates; close a leftover only
-after you confirm it.
+**See what your AI coding agents leave running, right on the Windows taskbar.**
 
-<img src="assets/icon-256.png" alt="AgentBar icon" width="88">
+One glance shows which agents are open, how much memory they hold, which sessions sit idle and which processes
+or ports outlived their session. Close what you no longer need, safely, with one confirmation.
 
-[![Release](https://img.shields.io/github/v/release/umutc6230/agentbar)](https://github.com/umutc6230/agentbar/releases/latest)
-![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)
-![.NET 8 and WPF](https://img.shields.io/badge/.NET_8-WPF-512BD4)
+[![Release](https://img.shields.io/github/v/release/umutc6230/agentbar?color=2DD4BF)](https://github.com/umutc6230/agentbar/releases/latest)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?logo=windows&logoColor=white)
+![.NET 8](https://img.shields.io/badge/.NET-8-512BD4?logo=dotnet&logoColor=white)
+![WPF](https://img.shields.io/badge/UI-WPF-68217A)
+![C#](https://img.shields.io/badge/C%23-12-239120?logo=csharp&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-173%20passing-2EA043)
+![No telemetry](https://img.shields.io/badge/telemetry-none-555555)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Download AgentBar](https://github.com/umutc6230/agentbar/releases/latest) · [Installation](#install) · [Configuration](#configuration) · [Build and test](#build-and-test)
+[Download](https://github.com/umutc6230/agentbar/releases/latest) ·
+[Screenshots](#screenshots) ·
+[Features](#features) ·
+[Install](#install) ·
+[Safety](#closing-things-safely) ·
+[Privacy](#privacy) ·
+[Build](#build-and-test)
 
 **Product Owner: Umut Çelik** · [X @umutc6230](https://x.com/umutc6230) · [GitHub umutc6230](https://github.com/umutc6230)
 
-## Contents
+</div>
 
-- [Screenshots](#screenshots)
-- [What you see](#what-you-see)
-- [Features](#features)
-- [Closing things safely](#closing-things-safely)
-- [Install](#install)
-- [Configuration](#configuration)
-- [Privacy](#privacy)
-- [Scanner output](#scanner-output---probe)
-- [Architecture](#architecture)
-- [Build and test](#build-and-test)
-- [Contributing](#contributing)
-- [License](#license)
+---
+
+## Why
+
+AI coding agents (Claude Code, Codex, Antigravity, Gemini CLI, OpenCode and many more) start shells, dev servers,
+headless browsers and MCP servers. When a chat ends or a window closes, some of that keeps running: a forgotten
+session holding 1.3 GB, an orphaned `node.exe` on port 3000, hundreds of empty browser profiles in `%TEMP%`. Task
+Manager shows the processes but not **which agent session they belong to**. AgentBar does.
 
 ## Screenshots
 
-| Taskbar overview | Appearance settings |
-| --- | --- |
-| <img src="assets/screenshots/overview.png" alt="AgentBar overview with RAM, CPU, commit, and session rows" width="380"> | <img src="assets/screenshots/settings.png" alt="AgentBar settings with language and theme choices" width="380"> |
+<table>
+  <tr>
+    <td align="center"><b>Taskbar strip</b><br><sub>agent marks, session counts, agent memory</sub></td>
+    <td align="center"><b>Overview panel (dark)</b><br><sub>hover the strip, click to pin</sub></td>
+    <td align="center"><b>Overview panel (light)</b><br><sub>follows the Windows theme</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/strip.png" alt="AgentBar strip on the taskbar" width="220"></td>
+    <td align="center"><img src="docs/screenshots/panel.png" alt="AgentBar overview panel, dark theme" width="300"></td>
+    <td align="center"><img src="docs/screenshots/panel-light.png" alt="AgentBar overview panel, light theme" width="300"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Agent sessions</b><br><sub>launcher, state and risk tags, process tree, close</sub></td>
+    <td align="center"><b>Idle sessions</b><br><sub>every agent in one list, closed with one confirmation</sub></td>
+    <td align="center"><b>Services and ports</b><br><sub>shared services, idle or active, listening ports</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/sessions.png" alt="Claude Code sessions with state tags" width="300"></td>
+    <td align="center"><img src="docs/screenshots/idle-sessions.png" alt="Idle sessions across all agents" width="300"></td>
+    <td align="center"><img src="docs/screenshots/services.png" alt="Services and ports card" width="300"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Settings</b><br><sub>language, theme, auto-close, protection</sub></td>
+    <td align="center"><b>Agent hooks</b><br><sub>Claude Code, Gemini CLI, Codex</sub></td>
+    <td align="center"><b>About</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/settings.png" alt="Settings tab" width="300"></td>
+    <td align="center"><img src="docs/screenshots/hooks.png" alt="Agent hooks tab" width="300"></td>
+    <td align="center"><img src="docs/screenshots/about.png" alt="About tab" width="300"></td>
+  </tr>
+</table>
 
-The Details card keeps the same size across Activity, Settings, Hooks, AI, and About. Scroll within the card to reach longer settings or lists.
-
-## What you see
-
-The strip sits on the taskbar, just left of the notification area (or of [LimitBar](https://github.com/umutc6230/winlimitbar) when it runs).
-
-| On the strip | Meaning |
-|---|---|
-| agent mark + small number | that agent runs, in that many sessions |
-| `11G` | memory of all agent sessions (private bytes, each process once) |
-| amber / red number | free RAM is below 2 x / below the reserve (max of 1.5 GB and 15 % of RAM) |
-| amber ring + number | leftover candidates: processes that outlived their agent session |
-| amber dot on a mark | a Claude Code session waits for you (needs the hook, see below) |
-| `!` | the last scan failed; numbers are from the one before |
-
-Hover for the panel, click to pin it, click elsewhere to close. The panel is compact: RAM / CPU / commit on one
-line, one row per agent ("Claude Code ×7 · 1 working · 6 idle"), then leftovers, **Close idle sessions**,
-services and WSL. A row opens a side card next to the panel.
+<sub>Real screenshots of AgentBar 0.1.0 on Windows 11 (English UI). Private project-folder names are blurred.</sub>
 
 ## Features
 
-- **Sessions.** Every agent session with what started it (TermFlow, Claude desktop, Terminal, VS Code...), its
-  PID, age, process tree, CPU, memory and **Show** (brings that window to the front).
-- **State and risk tags.** `● Working` (CPU in the last 2 min), `○ Idle · 2 h` (no CPU for 5+ min),
-  `⏳ Waiting for you`, plus: may have unsaved work, port open to the network, shared process, high memory,
-  GPU / VRAM, weak evidence, project folder, several sessions in one project.
-- **Close idle sessions.** One list for every agent: sessions idle for 5+ minutes, those idle for 30+ come
-  ticked. Untick what to keep, confirm once; each one is checked again right before it closes and the result
-  says what was skipped and why. Sessions waiting for you are never listed.
-- **Auto-close idle with countdown (optional).** Details > Settings > Auto-close idle: shows a live countdown
-  card above the strip (with **Cancel** and **Close Now**) once a session exceeds your idle threshold. Cancel
-  snoozes that session for 30 minutes; otherwise AgentBar runs a gentle close only (never force-terminating
-  without explicit panel confirmation). Optionally includes idle shared services (skipping any with active TCP
-  connections or GPU load) and honours your **Never auto-close** exempt list.
-- **Leftovers.** Processes still alive 60 s after their agent session ended (a dev server, a headless browser),
-  with a relation score and the reasons behind it.
-- **Services and ports.** Ollama, an OpenCode server and every listening port of agents and services, with
-  local-only / network marks. A service or a port's process can be closed when you pick it on purpose.
-- **Claude Code hook (optional).** Details > Hooks > Install, or `AgentBar.exe --install-hook`. Adds four entries
-  to `~/.claude/settings.json` (Notification, UserPromptSubmit, Stop, SessionEnd), keeps your own hooks and
-  writes a `.agentbar.bak` backup. Never on every tool call, so it does not slow Claude down. Remove with
-  Details > Hooks > Remove or `--uninstall-hook`.
-- **Temporary files.** Details > Activity > Temporary files: old Playwright / Puppeteer browser profiles, npx caches and
-  folders you add in Settings. Only folders unchanged for 24 h and used by no running process are listed; links
-  (junctions, symlinks) and git repositories are never touched. The ones you pick go to the **Recycle Bin**
-  (never deleted permanently), each checked again right before it moves.
-- **Agent hooks (optional).** Besides Claude Code: **Gemini CLI** (`~/.gemini/settings.json`: Notification for tool
-  permission, BeforeAgent, AfterAgent, SessionEnd) and **Codex** (`~/.codex/hooks.json`: PermissionRequest,
-  UserPromptSubmit, Stop, as async hooks that never hold Codex; trust them once with `/hooks` in Codex). Formats
-  checked against the official docs. OpenCode is not included: its event names could not be verified.
-- **Every monitor (optional).** Settings > Show on every monitor puts a strip on each taskbar.
-- **AI explanation (optional).** Details > AI: an OpenRouter key (checked, then stored encrypted with
-  Windows DPAPI; never shown again), a model from the live list (free-only filter), Test. Each session card then
-  has **Explain with AI**: only the agent name, state, process names, port numbers and tags are sent (never command
-  lines, paths or project names), with `data_collection: deny`. The answer is labelled as an AI suggestion and
-  can not trigger anything.
-- **GPU.** Per-process GPU % and dedicated VRAM from the counters Task Manager uses.
-- **Stay awake (optional).** Blocks sleep only while an agent is working; released when it stops or AgentBar quits.
-- **Your own agents.** Details > Settings: `aider.exe=Aider, goose.exe=Goose`. Built-in agents cannot be overridden.
-- **WSL (optional).** Agents inside running distributions, read only; a stopped distribution is never started.
-- **Export.** JSON or CSV of the current sessions and the action log to `Documents\AgentBar` (no command lines).
-- Light and dark taskbar themes; Turkish or English by the Windows display language.
+### See
+- **The strip.** One mark per running agent with its session count, the memory all agent sessions hold, an amber
+  ring for leftovers and an amber dot when an agent waits for you. Turns amber / red when free RAM runs low.
+- **Overview panel.** RAM, CPU and commit at a glance, one row per agent ("Claude Code ×3 · 1 working · 2 idle"),
+  idle sessions, services and ports.
+- **Sessions.** Every session with what started it (Claude desktop, TermFlow, Terminal, VS Code...), PID, age,
+  process tree, CPU, memory, GPU / VRAM and **Show** (brings its window to the front).
+- **State and risk tags.** `● Working`, `○ Idle · 2 h`, `⏳ Waiting for you`, plus: may have unsaved work, port
+  open to the network, shared process, high memory, GPU load, process running as administrator, encoded
+  PowerShell command, several sessions in one project.
+- **Leftovers.** Processes still alive 60 s after their agent session ended, with a relation score and reasons.
+- **Services and ports.** Ollama, LM Studio, an OpenCode server and the rest, idle or active, with every listening
+  port marked local-only or open to the network.
 
-Agents recognised out of the box:
+### Act
+- **Close idle sessions.** One list for every agent; untick what to keep, confirm once. Each one is checked again
+  right before it closes and the result says what was skipped and why.
+- **Auto-close with a countdown (optional).** Once a session passes your idle threshold, a card counts down with
+  **Cancel** and **Close now**; Cancel snoozes it for 30 minutes. Only gentle closes, and never anything on your
+  **Never auto-close** list.
+- **Close a service or a port's process** when you pick it on purpose.
+- **Temporary files.** Old Playwright / Puppeteer browser profiles, npx caches and folders you add: only folders
+  unchanged for 24 h and used by no running process, moved to the **Recycle Bin**, never deleted permanently.
 
-- **Claude Code** (npm, native installer, the copy the Claude desktop app runs), **Codex** (npm, desktop app),
-  **OpenCode**, **Gemini CLI**, **Antigravity** (the IDE's agent engine, and the `agy` CLI), **Grok Build**
-- **GitHub Copilot CLI**, **Qwen Code**, **Pi**, **OpenClaude**, **DeepSeek dsh**, **Magnitude**, **Codebuff**,
-  **Freebuff**, **Command Code**, **Claude Forge**, **Agent Forge**, **WrongStack**, **Cline CLI**, **Amp**,
-  **Agent Desktop**, **Factory Droid**, **Goose**, **Crush**, **Aider**, **CrewAI**, **Hermes Agent**, **Tiny Agents**
-- Shared services: **Ollama**, **LM Studio**, **LiteLLM proxy**, **Claude Code Router**, **OpenCode server**,
-  **TermFlow Agent IDE**
+### Integrate (all optional)
+- **Agent hooks** for Claude Code, Gemini CLI and Codex: "waiting for you" notices and project folders. Your own
+  hooks stay; settings files are backed up first. Never on every tool call, so agents do not slow down.
+- **AI explanation** of a session through OpenRouter (free models work). Only names, states, port numbers and tags
+  are sent.
+- **WSL** (read only), **every monitor**, **stay awake while an agent works**, **launch at login**, **your own
+  agents** (`aider.exe=Aider`), **JSON / CSV export**, **Turkish and English UI**, **light and dark themes**.
+
+### Agents recognised out of the box
+
+| Kind | Agents |
+| --- | --- |
+| Coding agents | Claude Code (npm, native installer, the Claude desktop app), Codex (npm, desktop app), Antigravity (IDE agent engine and `agy`), Gemini CLI, OpenCode, Grok Build, GitHub Copilot CLI, Qwen Code, Pi, OpenClaude, DeepSeek dsh, Magnitude, Codebuff, Freebuff, Command Code, Claude Forge, Agent Forge, WrongStack, Cline CLI, Amp, Agent Desktop, Factory Droid, Goose, Crush, Aider, CrewAI, Hermes Agent, Tiny Agents |
+| Shared services | Ollama, LM Studio, LiteLLM proxy, Claude Code Router, OpenCode server, TermFlow Agent IDE |
 
 Agents inside an editor's extension host (Copilot Chat, Cline or Roo in VS Code) cannot be told apart from the
-editor from outside, so they are not listed. Add anything else with Settings > Your own agents.
+editor from outside, so they are not listed. Add anything else under **Details > Settings > Your own agents**.
 
 ## Closing things safely
 
-- Nothing is closed without your confirmation, and never just because it has been quiet.
-- Every close is planned first: the exact process (PID + creation time), everything below it and the ports that
-  free up. The plan is valid for 60 s and is checked again right before acting.
-- Hard guards that settings cannot relax: system and shell processes, shared tools (Ollama, VS Code, Docker...),
-  other users' processes, processes of another live session, AgentBar itself.
-- A gentle close comes first (window close, or Ctrl+C through a helper that refuses consoles shared with anything
-  else). If that does not work within 5 s you get a second confirmation for a force close. Note: processes
-  started inside a new process group ignore Ctrl+C, so the gentle step often cannot stop dev servers.
-- Every action is written to `%LOCALAPPDATA%\agentbar\audit.jsonl` (30 days) before it happens. If the log
+- **Nothing closes without your confirmation**, and nothing closes just because it has been quiet (auto-close is
+  opt-in and always shows a countdown you can cancel).
+- **Plan first.** Every close names the exact process (PID + creation time), everything below it and the ports
+  that free up. The plan expires after 60 s and is checked again right before acting, so a reused PID is never hit.
+- **Hard guards** that no setting can relax: system and shell processes, shared tools (VS Code, Antigravity IDE,
+  Docker...), other users' and elevated processes, processes of another live session, AgentBar itself.
+- **Gentle first.** A window close or Ctrl+C (through a helper that refuses a console shared with anything else);
+  a force close needs a second confirmation.
+- **Audited.** Every action is written to `%LOCALAPPDATA%\agentbar\audit.jsonl` before it happens. If the log
   cannot be written, nothing is done.
 
 ## Install
 
-Requirements: Windows 10/11 x64. Download from Releases:
+Requirements: Windows 10 or 11, x64. Download from [Releases](https://github.com/umutc6230/agentbar/releases/latest):
 
-- `AgentBar-win-x64.exe`: needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0).
-- `AgentBar-win-x64-standalone.exe`: no runtime needed (larger).
+| File | When |
+| --- | --- |
+| `AgentBar-win-x64.exe` | Small. Needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0). |
+| `AgentBar-win-x64-standalone.exe` | Larger, no runtime needed. |
 
-Check it against `SHA256SUMS.txt`, put it in `%LOCALAPPDATA%\Programs\AgentBar\` and run it. The exe is not
-code-signed, so SmartScreen may ask once. Turn on **Launch at login** in the panel (per-user `Run` key, no admin).
-
-Or build it:
-
-```powershell
-dotnet publish src/AgentBar -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o dist
-```
+1. Check the file against `SHA256SUMS.txt`: `Get-FileHash .\AgentBar-win-x64.exe`
+2. Put it in `%LOCALAPPDATA%\Programs\AgentBar\` and run it. The exe is not code-signed, so SmartScreen may ask once.
+3. Turn on **Launch at login** in the panel if you want it at every start (per-user `Run` key, no admin rights).
 
 ## Configuration
 
-Open **Details → Settings** to configure AgentBar. Preferences are stored per Windows user.
+Everything lives in **Details** (bottom-left of the panel). Preferences are stored per Windows user.
 
-| Setting | Behavior |
+| Where | What |
 | --- | --- |
-| Display language | Automatic follows the Windows display language. Turkish Windows uses Turkish, and other Windows languages use English. Choose **Türkçe** or **English** to override it. |
-| Theme | **Automatic (Windows)** follows the Windows taskbar theme. Select **Light** or **Dark** to override it. |
-| Auto-close idle (countdown) | Off by default. Prompts with a countdown notice before gently closing idle sessions; optionally includes idle services and skips entries in **Never auto-close**. |
-| Protected processes | Add executable names that AgentBar should leave running. |
-| Custom agents | Add names with entries such as `aider.exe=Aider`. |
-| Extra cleanup folders | Add folders to scan for eligible temporary files. Review the candidates before confirming. |
-| Notifications, WSL, multiple monitors, wake behavior | Enable each feature independently. WSL inspection only queries running distributions. |
+| Settings > Display & language | Automatic follows Windows; or Türkçe / English. Applies at once. |
+| Settings > Theme | Automatic (Windows), Light or Dark. |
+| Settings > Show on every monitor | A strip on every taskbar. |
+| Settings > Auto-close idle | Off by default. Threshold 15-120 min, countdown 30-120 s, optionally idle services too. |
+| Settings > Exclusions & protection | Never auto-close list; extra protected processes (never closed, not even by hand). |
+| Settings > Notifications & system | Leftover notices, stay awake while an agent works, WSL agents. |
+| Hooks | Install / remove hooks for Claude Code, Gemini CLI and Codex (Codex asks you to trust them once with `/hooks`). |
+| AI | OpenRouter key (checked, then stored encrypted with Windows DPAPI; never shown again), model list with a free-only filter, Test. |
+| Activity | Last actions, temporary-file cleanup, JSON / CSV export, log folder, clear history. |
 
-Changes to language and theme apply immediately.
+### Command line
 
-## Privacy
+| Command | Does |
+| --- | --- |
+| `AgentBar.exe` | Starts the taskbar strip (one instance per user). |
+| `AgentBar.exe --probe` | Scans once and prints sessions, processes, memory and ports as JSON (no command lines). |
+| `AgentBar.exe --probe-wsl` | Lists agents inside running WSL distributions (read only). |
+| `AgentBar.exe --scan-temp` | Lists old temporary folders the cleanup would offer (moves nothing). |
+| `AgentBar.exe --clean-temp` | Moves those folders to the Recycle Bin (re-checked, audited). |
+| `AgentBar.exe --install-hook` / `--uninstall-hook` | Adds or removes the Claude Code hook (settings file backed up). |
+| `AgentBar.exe --ai-models` | Fetches the OpenRouter model list and shows free models. |
+| `AgentBar.exe --ai-test <model>` | One short live test call with a fake session summary. |
+| `AgentBar.exe --version` / `--help` | Version, product owner, usage. |
 
-AgentBar scans processes locally, sends no telemetry, and runs without administrator rights. It reads process command lines to identify agents and does not include them in logs, probe output, or exports. Optional hooks record event names, timestamps, and project directories, without prompts or tool input.
-
-Optional AI features connect to OpenRouter when you request a model list, test, or explanation. AgentBar can read its OpenRouter API key from `OPENROUTER_API_KEY` or the local Windows DPAPI store. Session explanations send the agent name, state, process names, port numbers, and tags. The prompt excludes command lines, file paths, project names, and source code.
-
-Settings, session history, audit events, and hook events live in `%LOCALAPPDATA%\agentbar`. Review local paths and process names before sharing exported diagnostics.
-
-## Uninstall
-
-Remove the hook (Details > Hooks > Remove, or `AgentBar.exe --uninstall-hook`), turn off Launch at login, quit
-AgentBar (panel > Quit), then delete `%LOCALAPPDATA%\Programs\AgentBar` and
-`%LOCALAPPDATA%\agentbar`.
-
-## Scanner output (--probe)
-
-```powershell
-dotnet build -c Release
-src\AgentBar\bin\Release\net8.0-windows\AgentBar.exe --probe | more
-```
-
-`--probe` takes two process snapshots one second apart (for CPU) and prints JSON:
-
-| Field | Meaning |
-|---|---|
-| `system` | Physical RAM and commit (bytes), machine CPU % (100 = all cores), `agentPrivateBytes` (agent sessions, each process once), `servicePrivateBytes` (shared services such as Ollama), `capacity` (null until enough session history) |
-| `sessions[]` | One per agent session: `agent` (`claude-code`, `codex`, `opencode`, `gemini`, ...), `kind` (`agent` or `service` such as Ollama), `imageOnly` (matched by file name only: weak evidence), `rootPid`, `path` (home shown as `~`), `cpu`, `privateBytes` |
-| `sessions[].processes[]` | Root first, then everything it started: `pid`, `parentPid`, `image`, `cpu`, `privateBytes`, `shared` (also used by another session) |
-| `sessions[].ports[]` | Listening TCP and bound UDP ports of those processes, with `class`: `loopback`, `any` (all interfaces) or `lan` |
-
-Unknown values are `null`, never 0. Command lines are read only to recognise agents and never printed.
+`--probe` output: `system` (RAM, commit, CPU, agent and service memory, capacity estimate) and `sessions[]` with
+`processes[]` (root first) and `ports[]` (`loopback`, `any` or `lan`). Unknown values are `null`, never 0.
 
 ## Architecture
 
-AgentBar is a native Windows desktop application built with C#, .NET 8, and WPF. The scanner samples Windows processes and network endpoints, identifies supported agents, and groups descendants by session. The watcher keeps recent activity and feeds the taskbar strip, overview panel, and details card. The action planner validates process identity and applies protection rules before a confirmed operation.
+A native Windows app: C# 12, .NET 8, WPF built in code (no XAML), Win32 / NT APIs through P/Invoke. No runtime
+dependencies beyond .NET.
 
-| Location | Purpose |
-| --- | --- |
-| [src/AgentBar](src/AgentBar) | WPF windows, process scanner, session model, hooks, and action planning |
-| [tests/AgentBar.Tests](tests/AgentBar.Tests) | xUnit coverage for process detection, ownership, localization, cleanup, and safety guards |
-| [assets](assets) | Application icon and screenshots |
-| [.github/workflows](.github/workflows) | Windows build, tests, and release packaging |
+```mermaid
+flowchart LR
+    subgraph OS[Windows]
+        NT[NtQuerySystemInformation<br/>one call, every process]
+        IP[GetExtendedTcp/UdpTable]
+        PDH[PDH GPU counters]
+        WSL[wsl.exe, running distros]
+    end
+    subgraph Core
+        SC[Scanner<br/>signatures, process tree,<br/>sessions, ownership]
+        W[Watcher<br/>every 2-5 s: CPU, idle,<br/>leftovers, hooks, GPU]
+        G[Guards and planner<br/>PID + creation time,<br/>60 s plans]
+        A[(audit.jsonl)]
+    end
+    subgraph UI[WPF windows]
+        S[Taskbar strip]
+        P[Overview panel]
+        F[Side cards]
+        T[Countdown and notices]
+    end
+    H[Agent hooks<br/>Claude Code, Gemini CLI, Codex] -->|AgentBar.exe --hook| W
+    NT --> SC
+    IP --> SC
+    PDH --> W
+    WSL --> W
+    SC --> W --> S & P & F & T
+    F -->|confirmed close| G --> A
+    G -->|WM_CLOSE, Ctrl+C, Terminate| OS
+    F -. optional .-> OR[OpenRouter<br/>redacted summary]
+```
+
+### Project structure
+
+```text
+agentbar/
+├── src/AgentBar/
+│   ├── Program.cs              entry point, single instance, command-line modes
+│   ├── Processes.cs            every process in one NtQuerySystemInformation call
+│   ├── ProcDetails.cs          image path and command line (in memory only)
+│   ├── ProcTree.cs             parent links verified by creation time
+│   ├── Agents.cs               agent and service signatures
+│   ├── Scanner.cs              sessions, ownership, ports, memory
+│   ├── Ownership.cs            which process belongs to which session
+│   ├── Watcher.cs              background scans, idle times, settings, state
+│   ├── Residues.cs             leftover candidates and their score
+│   ├── Actions.cs              guards, plans, gentle / forced close, audit
+│   ├── AutoIdle.cs             countdown auto-close of idle sessions
+│   ├── Hooks.cs                hook receiver and installer
+│   ├── Cleanup.cs              temporary folders to the Recycle Bin
+│   ├── Ai.cs                   OpenRouter client, DPAPI key store
+│   ├── Security.cs             elevated / encoded-command observations
+│   ├── StripWindow.cs          the taskbar strip
+│   ├── PanelWindow.cs          the overview panel
+│   ├── FlyoutWindow*.cs        side cards: sessions, idle, services, details
+│   └── ToastWindow.cs          countdown and notice cards
+├── tests/AgentBar.Tests/       xUnit tests (173)
+├── assets/                     icon (SVG source and .ico)
+├── docs/screenshots/           README screenshots
+├── PRD.md                      product requirements (Turkish)
+└── .github/workflows/ci.yml    build, test and release packaging
+```
+
+## Privacy
+
+- **Local only.** No telemetry, no administrator rights. No network traffic unless you use the optional AI
+  explanation; then only to openrouter.ai, only when you ask, with `data_collection: deny`.
+- **No secrets read or kept.** Command lines are read in memory to recognise agents and never stored, logged,
+  printed or exported; anything that looks like a key is masked. Environment variables, credentials, prompts and
+  source code are never read.
+- **What the AI sees.** The agent name, state, process names, port numbers and tags. Never command lines, paths or
+  project names.
+- **What is stored** in `%LOCALAPPDATA%\agentbar`: `settings.json`, `state.json` (session memory peaks, idle
+  times), the audit log, and with hooks one small file per session (event name, working folder, time).
+
+## Uninstall
+
+Remove the hooks (Details > Hooks, or `AgentBar.exe --uninstall-hook`), turn off Launch at login, quit AgentBar
+(panel > Quit), then delete `%LOCALAPPDATA%\Programs\AgentBar` and `%LOCALAPPDATA%\agentbar`.
 
 ## Build and test
 
-Use the .NET 8 SDK on Windows x64.
+Windows x64 with the .NET 8 SDK:
 
 ```powershell
+git clone https://github.com/umutc6230/agentbar.git
+cd agentbar
 dotnet build -c Release
 dotnet test -c Release --no-build
+src\AgentBar\bin\Release\net8.0-windows\AgentBar.exe --probe | more
 ```
 
-The release workflow packages a framework-dependent and a standalone Windows x64 executable and generates a SHA-256 manifest. Use the standalone build on systems without the .NET 8 Desktop Runtime.
+Single-file builds, as the release workflow makes them:
+
+```powershell
+dotnet publish src/AgentBar -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o dist
+dotnet publish src/AgentBar -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o dist-standalone
+```
+
+Tests that close processes only ever close processes the test itself started.
 
 ## Contributing
 
-Open an issue with the Windows version, AgentBar version, and steps to reproduce. For agent detection issues, include the agent distribution type and a sanitized executable name or `--probe` excerpt. Contributions that change process actions should include tests for the relevant protection rules.
-
-For a possible security vulnerability, use GitHub's private vulnerability reporting when available. Avoid posting credentials, command lines, or unsanitized logs in public issues.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-AgentBar is distributed under the [Apache License 2.0](LICENSE). The taskbar strip and panel build on the MIT-licensed [LimitBar for Windows](https://github.com/umutc6230/winlimitbar). See [third-party notices](THIRD_PARTY_NOTICES.md) for attribution.
+[Apache License 2.0](LICENSE). The taskbar strip and panel build on the MIT-licensed
+[LimitBar for Windows](https://github.com/umutc6230/winlimitbar); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Agent names and marks belong to their owners; AgentBar is not affiliated with any of them.
+
+---
+
+<div align="center">
+
+**Product Owner: Umut Çelik** · [X @umutc6230](https://x.com/umutc6230) · [GitHub umutc6230](https://github.com/umutc6230)
+
+</div>

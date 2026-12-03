@@ -28,3 +28,4 @@ opencode.json
 .github/copilot-instructions.md
 .specstory/
 .continue/
+out/
