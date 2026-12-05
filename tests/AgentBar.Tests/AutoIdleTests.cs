@@ -181,4 +181,19 @@ public class AutoIdleTests
         Assert.Single(grouped[1].Ports);
         Assert.Equal(11435, grouped[1].Ports[0].Port);
     }
+
+    [Fact]
+    public void DesktopChatApps_AreNotBlockedByBackgroundHttpsTcp()
+    {
+        var tracker = new AutoIdleTracker();
+        var claude = MakeSession("claude-desktop:40:1000", "claude-desktop", "Claude Desktop", AgentKind.Service, 40, "claude.exe");
+        var chatgpt = MakeSession("chatgpt-desktop:41:1000", "chatgpt-desktop", "ChatGPT Desktop", AgentKind.Service, 41, "ChatGPT.exe");
+        var https1 = new Endpoint(Proto.Tcp, IPAddress.Loopback, 51000, IPAddress.Parse("160.79.104.10"), 443, TcpState.Established, 40);
+        var https2 = new Endpoint(Proto.Tcp, IPAddress.Loopback, 51001, IPAddress.Parse("172.64.155.209"), 443, TcpState.Established, 41);
+        var scan = MakeScan([claude, chatgpt], [https1, https2]);
+        var settings = Settings.Default with { AutoCloseIdle = true, AutoCloseServices = true, AutoCloseIdleMinutes = 30 };
+
+        var found = tracker.SelectCandidates(scan, settings, _ => TimeSpan.FromMinutes(45), _ => null, _ => null, DateTime.UtcNow);
+        Assert.Equal(2, found.Count);
+    }
 }

@@ -32,9 +32,11 @@ public sealed class AutoIdleTracker
     }
 
     /// True if a service has active non-listener TCP connections or measurable GPU utilization.
+    /// Desktop AI chat apps keep background HTTPS connections open while idle, so only GPU marks them busy.
     public static bool IsServiceBusy(SessionView s, ScanResult scan, (double Util, long Vram)? gpu)
     {
         if (gpu is { Util: > 1.0 }) return true;
+        if (s.Agent is "claude-desktop" or "chatgpt-desktop") return false;
         var pids = s.Processes.Select(p => p.Pid).ToHashSet();
         return scan.Endpoints.Any(e => !e.IsListener && e.Proto == Proto.Tcp && pids.Contains(e.Pid));
     }

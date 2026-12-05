@@ -29,9 +29,13 @@ public static class Agents
         new("ccr", "Claude Code Router", AgentKind.Service, ["node.exe"], CmdHas: [@"\@musistudio\claude-code-router\"]),
         new("termflow", "TermFlow Agent IDE", AgentKind.Service, ["TermFlow Agent IDE.exe"], GroupByParent: true),   // Electron helpers: one app
         new("opencode-server", "OpenCode server", AgentKind.Service, ["opencode.exe"], CmdHas: [" serve"]),
+        new("claude-desktop", "Claude Desktop", AgentKind.Service, ["claude.exe"], PathHas: [@"\windowsapps\claude_"], GroupByParent: true),
+        new("chatgpt-desktop", "ChatGPT Desktop", AgentKind.Service, ["chatgpt.exe"], GroupByParent: true),
+        new("windows-mcp", "Windows MCP", AgentKind.Service, ["windows-mcp.exe"]),
+        new("mcp-server", "MCP server", AgentKind.Service, ["node.exe"],
+            CmdHas: ["@modelcontextprotocol\\", "@playwright\\mcp", "foldex-mcp", @"\rea-agents\scripts\rea.mjs", "firebase-tools"]),
 
         // npm (bin\claude.exe), native installer (~\.local\bin) and the copy the Claude desktop app runs.
-        // The desktop app itself is also claude.exe, under WindowsApps: not an agent.
         new("claude-code", "Claude Code", AgentKind.Agent, ["claude.exe"],
             PathHas: [@"\@anthropic-ai\claude-code\", @"\.local\bin\claude.exe", @"\appdata\roaming\claude\claude-code\"]),
         new("claude-code", "Claude Code", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@anthropic-ai\claude-code\cli.js"]),

@@ -55,6 +55,13 @@ public class AgentsTests
         { "TermFlow Agent IDE.exe", @"C:\Users\u\AppData\Local\Programs\TermFlow Agent IDE\TermFlow Agent IDE.exe", "x", "termflow" },
         // grok build
         { "grok.exe", @"C:\Users\u\.grok\bin\grok.exe", "grok", "grok" },
+        // desktop AI apps and standalone MCP servers (managed as services)
+        { "claude.exe", @"C:\Program Files\WindowsApps\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc\app\Claude.exe",
+          @"""C:\Program Files\WindowsApps\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc\app\Claude.exe"" --type=renderer", "claude-desktop" },
+        { "chatgpt.exe", @"C:\Program Files\WindowsApps\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", "ChatGPT.exe", "chatgpt-desktop" },
+        { "windows-mcp.exe", @"C:\Users\u\AppData\Roaming\Claude\Claude Extensions\ant.dir.cursortouch.windows-mcp\windows-mcp.exe", "windows-mcp.exe", "windows-mcp" },
+        { "node.exe", Node, $@"""{Node}"" ""{Npm}\npm\bin\npx-cli.js"" -y @modelcontextprotocol/server-pdf --stdio", "mcp-server" },
+        { "node.exe", Node, $@"""{Node}"" {Npm}\rea-agents\scripts\rea.mjs mcp", "mcp-server" },
     };
 
     [Theory]
@@ -68,16 +75,10 @@ public class AgentsTests
 
     public static TheoryData<string, string, string> NotAgents => new()
     {
-        // the Claude desktop app is claude.exe too
-        { "claude.exe", @"C:\Program Files\WindowsApps\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc\app\Claude.exe",
-          @"""C:\Program Files\WindowsApps\Claude_6.28899.6.0_x64__pzs8sxrjxfjjc\app\Claude.exe"" --type=renderer" },
-        // ordinary node and python work, MCP servers started through npx
+        // ordinary node and python work
         { "node.exe", Node, $@"""{Node}"" server.js" },
-        { "node.exe", Node, $@"""{Node}"" ""{Npm}\npm\bin\npx-cli.js"" -y @modelcontextprotocol/server-pdf --stdio" },
-        { "node.exe", Node, $@"""{Node}"" {Npm}\rea-agents\scripts\rea.mjs mcp" },
         { "python.exe", @"C:\Python312\python.exe", @"python -m http.server 8000" },
-        // the Codex desktop shell and its sandbox service are not the agent binary
-        { "chatgpt.exe", @"C:\Program Files\WindowsApps\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", "ChatGPT.exe" },
+        // sandbox service is not an agent binary
         { "codex-windows-sandbox-service.exe", @"C:\Windows\codex-windows-sandbox-service.exe", "" },
         // a node app that merely has "cline" or "pi" somewhere in a word is not an agent
         { "node.exe", Node, $@"""{Node}"" C:\work\pipeline\incline-tool\index.js" },
