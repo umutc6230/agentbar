@@ -6,6 +6,8 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using Microsoft.Win32;
 using ScrollTrack = System.Windows.Controls.Primitives.Track;
 using WpfPath = System.Windows.Shapes.Path;
@@ -36,7 +38,15 @@ public static class Theme
     public static Brush Hot => Solid(Light ? Color.FromRgb(0xFF, 0x3B, 0x30) : Color.FromRgb(0xFF, 0x45, 0x3A));
     public static Brush Warn => Solid(Light ? Color.FromRgb(0xC9, 0x6A, 0x00) : Color.FromRgb(0xFF, 0x9F, 0x0A));
     public static Brush Accent => Solid(Light ? Color.FromRgb(0x00, 0x7A, 0xFF) : Color.FromRgb(0x0A, 0x84, 0xFF));
+    public static Brush Good => Solid(Light ? Color.FromRgb(0x1E, 0x8E, 0x3E) : Color.FromRgb(0x30, 0xD1, 0x58));
     public static Brush Claude => Solid(Color.FromRgb(0xD9, 0x77, 0x57));
+
+    public static Brush Tint(Brush brush, double alpha)
+    {
+        if (brush is SolidColorBrush s)
+            return Solid(Color.FromArgb((byte)Math.Clamp(alpha * 255, 0, 255), s.Color.R, s.Color.G, s.Color.B));
+        return Fg(alpha);
+    }
 
     // shortcut: a flat translucent fill, not a live acrylic blur (DWM backdrops do not work on WPF layered windows).
     public static Brush PanelBackground => Solid(Light ? Color.FromArgb(0xF0, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xF0, 0x24, 0x24, 0x27));
@@ -122,6 +132,92 @@ public static class Theme
     public static T With<T>(this T t, Action<T> a) { a(t); return t; }
 
     public static void Open(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+
+    /// Smoothly rotating 240-degree arc spinner; phase-synced to TickCount64 so re-renders never stutter.
+    public static FrameworkElement Spinner(double size, Brush brush)
+    {
+        var stroke = Math.Max(1.6, size * 0.14);
+        var cx = size / 2;
+        var cy = size / 2;
+        var r = (size - stroke) / 2;
+
+        var track = new Ellipse
+        {
+            Width = size - stroke, Height = size - stroke,
+            Stroke = Fg(0.16), StrokeThickness = stroke,
+        };
+        Canvas.SetLeft(track, stroke / 2);
+        Canvas.SetTop(track, stroke / 2);
+
+        var fig = new PathFigure { StartPoint = new Point(cx, cy - r), IsClosed = false };
+        fig.Segments.Add(new ArcSegment(
+            new Point(cx - r * 0.8660254, cy + r * 0.5),
+            new Size(r, r), 0, isLargeArc: true, SweepDirection.Clockwise, isStroked: true));
+        var geo = new PathGeometry([fig]);
+        geo.Freeze();
+
+        var rot = new RotateTransform(0, cx, cy);
+        var anim = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(850))
+        {
+            RepeatBehavior = RepeatBehavior.Forever,
+            BeginTime = -TimeSpan.FromMilliseconds(Environment.TickCount64 % 850),
+        };
+        rot.BeginAnimation(RotateTransform.AngleProperty, anim);
+
+        var arc = new WpfPath
+        {
+            Data = geo, Stroke = brush, StrokeThickness = stroke,
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            RenderTransform = rot,
+        };
+
+        var canvas = new Canvas
+        {
+            Width = size, Height = size,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        canvas.Children.Add(track);
+        canvas.Children.Add(arc);
+        return canvas;
+    }
+
+    /// Thin animated progress bar: sliding shimmer when indeterminate, capsule Track when determinate.
+    public static FrameworkElement AnimatedProgressBar(double? fraction, double height, Brush fill)
+    {
+        if (fraction is { } f)
+            return new Track(Math.Max(0.08, Math.Clamp(f, 0, 1)), height, fill);
+
+        var c = fill is SolidColorBrush s ? s.Color : Colors.DodgerBlue;
+        var grad = new LinearGradientBrush(
+            [new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 0),
+             new GradientStop(c, 0.5),
+             new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 1)],
+            new Point(0, 0.5), new Point(1, 0.5));
+        grad.Freeze();
+
+        var barWidth = 96.0;
+        var tx = new TranslateTransform();
+        var anim = new DoubleAnimation(-barWidth, 290, TimeSpan.FromMilliseconds(1200))
+        {
+            RepeatBehavior = RepeatBehavior.Forever,
+            BeginTime = -TimeSpan.FromMilliseconds(Environment.TickCount64 % 1200),
+        };
+        tx.BeginAnimation(TranslateTransform.XProperty, anim);
+
+        var pill = new Border
+        {
+            Width = barWidth, Height = height, CornerRadius = new CornerRadius(height / 2),
+            Background = grad, RenderTransform = tx,
+        };
+        var canvas = new Canvas { Height = height, ClipToBounds = true };
+        canvas.Children.Add(pill);
+        return new Border
+        {
+            Height = height, CornerRadius = new CornerRadius(height / 2),
+            Background = Fg(0.14), ClipToBounds = true, Child = canvas,
+        };
+    }
 }
 
 /// Turkish when Windows is in Turkish, English otherwise.

@@ -8,12 +8,12 @@ namespace AgentBar;
 public sealed partial class FlyoutWindow
 {
     // bulk close of idle sessions
-    enum Bulk { None, Confirm, Running, Done }
+    const string IdleBulkKey = "bulk:idle";
+    enum Bulk { None, Confirm }
     Bulk bulk;
     List<SessionView> bulkTargets = [];
     readonly HashSet<string> bulkSkip = [];
     readonly HashSet<string> bulkSeen = [];
-    string? bulkOutcome;
 
     // temporary files cleanup
     enum TempStage { None, Scanning, List, Confirm, Running, Done }
@@ -37,7 +37,8 @@ public sealed partial class FlyoutWindow
         var chosen = bulk == Bulk.Confirm ? bulkTargets : all.Where(s => !bulkSkip.Contains(s.Key)).ToList();
         into.Children.Add(IdleSummaryCard(all, chosen));
 
-        if (all.Count == 0 && bulk != Bulk.Done)
+        var idleJob = watcher.Closer.FindLatestByKey(IdleBulkKey);
+        if (all.Count == 0 && idleJob == null)
         {
             var empty = new Border
             {
@@ -211,15 +212,25 @@ public sealed partial class FlyoutWindow
         };
         var sp = new StackPanel();
         box.Child = sp;
+        var idleJob = watcher.Closer.FindLatestByKey(IdleBulkKey);
+        if (idleJob is { State: CloseJobState.Running })
+        {
+            var status = idleJob.CurrentItem is { } cur
+                ? L.T($"Seçili oturumlar kapatılıyor ({idleJob.Completed}/{idleJob.Total}) · {cur}",
+                    $"Closing selected sessions ({idleJob.Completed}/{idleJob.Total}) · {cur}")
+                : L.T($"Seçili oturumlar kapatılıyor ({idleJob.Completed}/{idleJob.Total})...",
+                    $"Closing selected sessions ({idleJob.Completed}/{idleJob.Total})...");
+            return RunningCloseCard(status, (double)idleJob.Completed / Math.Max(1, idleJob.Total))
+                .With(b => ((Border)b).Margin = new Thickness(10, 6, 10, 4));
+        }
+        if (idleJob is { State: CloseJobState.Done or CloseJobState.Failed })
+        {
+            sp.Children.Add(Theme.Text(idleJob.Outcome ?? "", 11.5, Theme.Primary).With(t => t.TextWrapping = TextWrapping.Wrap));
+            sp.Children.Add(Button(L.T("Tamam", "OK"), () => watcher.Closer.Dismiss(idleJob.Id)).With(b => { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 4, -6, 0); }));
+            return box;
+        }
         switch (bulk)
         {
-            case Bulk.Running:
-                sp.Children.Add(Theme.Text(L.T("Seçili oturumlar kapatılıyor...", "Closing selected sessions..."), 12, Theme.Secondary));
-                break;
-            case Bulk.Done:
-                sp.Children.Add(Theme.Text(bulkOutcome ?? "", 11.5, Theme.Primary).With(t => t.TextWrapping = TextWrapping.Wrap));
-                sp.Children.Add(Button(L.T("Tamam", "OK"), () => { bulk = Bulk.None; Render(); }).With(b => { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 4, -6, 0); }));
-                break;
             case Bulk.Confirm:
                 var size = L.Bytes(chosen.Sum(s => s.PrivateBytes));
                 sp.Children.Add(Theme.Text(L.T($"{chosen.Count} oturum ve açtıkları süreçler kapanacak ({size}). Önce nazik kapatma denenir, kapanmayan zorla kapatılır. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
@@ -251,41 +262,37 @@ public sealed partial class FlyoutWindow
 
     void RunBulk(List<SessionView> chosen)
     {
-        bulk = Bulk.Running;
-        Render();
+        var list = chosen.ToList();
+        bulk = Bulk.None;
+        bulkTargets = [];
+        bulkSkip.Clear();
         var protect = UserProtected();
-        Task.Run(() =>
+        var label = L.T($"{list.Count} boşta oturum", $"{list.Count} idle sessions");
+        watcher.Closer.StartBulk(IdleBulkKey, label, list.Count, progress =>
         {
             int ok = 0, failed = 0, skipped = 0;
             var why = new List<string>();
-            foreach (var s in chosen)
+            for (var i = 0; i < list.Count; i++)
             {
+                var s = list[i];
+                progress(i, s.Name);
                 var fresh = watcher.ScanBlocking();
                 // still there and still quiet? it may have woken up or exited since the list was drawn
                 var now = fresh.Sessions.FirstOrDefault(x => x.Key == s.Key);
                 var root = now == null ? null : fresh.All.FirstOrDefault(p => p.Id == now.Processes[0].Id);
                 if (now == null || root == null) { skipped++; why.Add(L.T("kapanmış", "already exited")); continue; }
                 if (!PanelRows.BulkIdle(fresh, watcher.IdleFor, watcher.HookFor).Any(x => x.Key == s.Key)) { skipped++; why.Add(L.T("yeniden çalışıyor", "working again")); continue; }
-                var plan = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle)", s.Key, fresh, DateTime.UtcNow, protect);
-                if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); continue; }
-                var (r, _) = Actions.Execute(plan, false, watcher.ScanBlocking, userProtected: protect);
+                var p = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle)", s.Key, fresh, DateTime.UtcNow, protect);
+                if (p.Blocked != null) { skipped++; why.Add(p.Blocked); continue; }
+                var (r, _) = Actions.Execute(p, false, watcher.ScanBlocking, userProtected: protect);
                 if (r == ActionResult.NeedsForce)
-                    (r, _) = Actions.Execute(plan with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking, userProtected: protect);
+                    (r, _) = Actions.Execute(p with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking, userProtected: protect);
                 if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++; else { failed++; why.Add(r.ToString()); }
+                progress(i + 1, s.Name);
             }
             return (ok, failed, skipped, why);
-        }).ContinueWith(t => Dispatcher.Invoke(() =>
-        {
-            var (ok, failed, skipped, why) = t.IsFaulted ? (0, chosen.Count, 0, [t.Exception?.GetBaseException().Message ?? ""]) : t.Result;
-            bulkOutcome = L.T(
-                $"✓ {ok} kapandı" + (failed > 0 ? $" · ⚠ {failed} kapanmadı" : "") + (skipped > 0 ? $" · {skipped} atlandı" : ""),
-                $"✓ {ok} closed" + (failed > 0 ? $" · ⚠ {failed} failed" : "") + (skipped > 0 ? $" · {skipped} skipped" : ""))
-                + (why.Count > 0 ? "\n" + string.Join("\n", why.GroupBy(w => w).Select(g => $"{g.Count()} × {g.Key}")) : "");
-            bulk = Bulk.Done;
-            bulkSkip.Clear();
-            watcher.ScanNow();
-            Render();
-        }));
+        }, _ => watcher.ScanNow());
+        Render();
     }
 
     // MARK: temporary files

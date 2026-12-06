@@ -128,22 +128,32 @@ public sealed class StripWindow : System.Windows.Window
     {
         var scan = watcher.Last;
         if (scan == null || items.Count == 0) return;
+        var list = items.ToList();
         var protectedSet = watcher.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
         // Snooze first so a process that needs force-close does not re-trigger the countdown immediately.
-        autoIdle.Snooze(items.Select(i => i.Session.Key), DateTime.UtcNow);
-        Task.Run(() =>
+        autoIdle.Snooze(list.Select(i => i.Session.Key), DateTime.UtcNow);
+        var label = list.Count == 1 ? list[0].Session.Name : L.T($"{list.Count} boşta oturum", $"{list.Count} idle sessions");
+        watcher.Closer.StartBulk("auto:idle", label, list.Count, progress =>
         {
-            var closed = 0;
-            foreach (var item in items)
+            int ok = 0, failed = 0, skipped = 0;
+            var why = new List<string>();
+            for (var i = 0; i < list.Count; i++)
             {
+                var item = list[i];
+                progress(i, item.Session.Name);
                 var rootView = item.Session.Processes.FirstOrDefault(p => p.Pid == item.Session.RootPid) ?? item.Session.Processes.FirstOrDefault();
                 var root = rootView != null ? scan.All.FirstOrDefault(p => p.Id == rootView.Id) : null;
-                if (root == null) continue;
+                if (root == null) { skipped++; continue; }
                 var plan = Actions.Plan(root, $"auto-idle: {item.Session.Name}", item.Session.Key, scan, DateTime.UtcNow, protectedSet);
-                if (plan.Blocked != null) continue;
+                if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); continue; }
                 var (res, _) = Actions.Execute(plan, force: false, watcher.ScanBlocking, userProtected: protectedSet);
-                if (res is ActionResult.Success or ActionResult.Partial or ActionResult.AlreadyExited) closed++;
+                if (res is ActionResult.Success or ActionResult.Partial or ActionResult.AlreadyExited) ok++;
+                else { failed++; why.Add(res.ToString()); }
+                progress(i + 1, item.Session.Name);
             }
+            return (ok, failed, skipped, why);
+        }, closed =>
+        {
             watcher.ScanNow();
             if (closed > 0)
                 Dispatcher.BeginInvoke(() =>
@@ -151,7 +161,7 @@ public sealed class StripWindow : System.Windows.Window
                     if (IsVisible)
                         toast.ShowInfo(
                             L.T($"{closed} boşta oturum kapatıldı", $"{closed} idle session(s) closed"),
-                            string.Join(", ", items.Take(3).Select(i => i.Session.Name)),
+                            string.Join(", ", list.Take(3).Select(i => i.Session.Name)),
                             StripRect(),
                             MonitorWorkArea());
                 });

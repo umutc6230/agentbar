@@ -7,12 +7,13 @@ namespace AgentBar;
 
 public sealed partial class FlyoutWindow
 {
+    const string SvcBulkKey = "bulk:services";
+
     enum ServiceTab { Services, Ports }
 
     ServiceTab serviceTab;
     Bulk svcBulk;
     List<SessionView> svcBulkTargets = [];
-    string? svcBulkOutcome;
 
     void ServiceTabs(ScanResult? scan, StackPanel into)
     {
@@ -115,15 +116,21 @@ public sealed partial class FlyoutWindow
         sp.Children.Add(Theme.Text(autoLine, 11, autoOn ? Theme.Accent : Theme.Tertiary)
             .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 3, 0, 0); }));
 
-        if (svcBulk == Bulk.Running)
+        var svcJob = watcher.Closer.FindLatestByKey(SvcBulkKey);
+        if (svcJob is { State: CloseJobState.Running })
         {
-            sp.Children.Add(Theme.Text(L.T("Boştaki servisler kapatılıyor...", "Closing idle services..."), 11.5, Theme.Secondary).With(t => t.Margin = new Thickness(0, 6, 0, 0)));
+            var status = svcJob.CurrentItem is { } cur
+                ? L.T($"Boştaki servisler kapatılıyor ({svcJob.Completed}/{svcJob.Total}) · {cur}",
+                    $"Closing idle services ({svcJob.Completed}/{svcJob.Total}) · {cur}")
+                : L.T($"Boştaki servisler kapatılıyor ({svcJob.Completed}/{svcJob.Total})...",
+                    $"Closing idle services ({svcJob.Completed}/{svcJob.Total})...");
+            sp.Children.Add(RunningCloseCard(status, (double)svcJob.Completed / Math.Max(1, svcJob.Total)));
             return box;
         }
-        if (svcBulk == Bulk.Done)
+        if (svcJob is { State: CloseJobState.Done or CloseJobState.Failed })
         {
-            sp.Children.Add(Theme.Text(svcBulkOutcome ?? "", 11.5, Theme.Primary).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 6, 0, 0); }));
-            sp.Children.Add(Button(L.T("Tamam", "OK"), () => { svcBulk = Bulk.None; svcBulkOutcome = null; Render(); }).With(b => b.HorizontalAlignment = HorizontalAlignment.Right));
+            sp.Children.Add(Theme.Text(svcJob.Outcome ?? "", 11.5, Theme.Primary).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 6, 0, 0); }));
+            sp.Children.Add(Button(L.T("Tamam", "OK"), () => watcher.Closer.Dismiss(svcJob.Id)).With(b => b.HorizontalAlignment = HorizontalAlignment.Right));
             return box;
         }
         if (svcBulk == Bulk.Confirm)
@@ -230,7 +237,12 @@ public sealed partial class FlyoutWindow
             $"PID {s.RootPid} · started {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} ago · {s.Processes.Count} {(s.Processes.Count == 1 ? "proc" : "procs")} · CPU {PanelRows.Cpu(s.Cpu)}"),
             10.5, Theme.Tertiary).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
 
-        // Inline confirmation or compact action bar
+        // Inline active job, confirmation, or compact action bar
+        if (ActiveJobBlock(key) is { } jobBlock)
+        {
+            sp.Children.Add(jobBlock);
+            return card;
+        }
         if (planKey == key && stage != Stage.None)
         {
             sp.Children.Add(ConfirmBlock());
@@ -251,7 +263,7 @@ public sealed partial class FlyoutWindow
         if (scan.All.FirstOrDefault(p => p.Id == s.Processes[0].Id) is { } root)
         {
             var closeBtn = Button(L.T("Kapat...", "Close..."),
-                () => StartPlan(Actions.Plan(root, $"{s.Name} PID {s.RootPid}", s.Key, scan, DateTime.UtcNow, UserProtected()), key),
+                () => StartPlan(Actions.Plan(root, $"{s.Name} PID {s.RootPid}", s.Key, scan, DateTime.UtcNow, UserProtected()), key, s.Name),
                 Theme.Hot, !Holding);
             DockPanel.SetDock(closeBtn, Dock.Right);
             actions.Children.Add(closeBtn);
@@ -282,15 +294,19 @@ public sealed partial class FlyoutWindow
 
     void RunServiceBulk(List<SessionView> chosen)
     {
-        svcBulk = Bulk.Running;
-        Render();
+        var list = chosen.ToList();
+        svcBulk = Bulk.None;
+        svcBulkTargets = [];
         var protect = UserProtected();
-        Task.Run(() =>
+        var label = L.T($"{list.Count} boşta servis", $"{list.Count} idle services");
+        watcher.Closer.StartBulk(SvcBulkKey, label, list.Count, progress =>
         {
             int ok = 0, failed = 0, skipped = 0;
             var why = new List<string>();
-            foreach (var s in chosen)
+            for (var i = 0; i < list.Count; i++)
             {
+                var s = list[i];
+                progress(i, s.Name);
                 var fresh = watcher.ScanBlocking();
                 var now = fresh.Sessions.FirstOrDefault(x => x.Key == s.Key);
                 var root = now == null ? null : fresh.All.FirstOrDefault(p => p.Id == now.Processes[0].Id);
@@ -301,25 +317,17 @@ public sealed partial class FlyoutWindow
                     why.Add(L.T("yeniden aktif", "active again"));
                     continue;
                 }
-                var plan = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle service)", s.Key, fresh, DateTime.UtcNow, protect);
-                if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); continue; }
-                var (r, _) = Actions.Execute(plan, false, watcher.ScanBlocking, userProtected: protect);
+                var p = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle service)", s.Key, fresh, DateTime.UtcNow, protect);
+                if (p.Blocked != null) { skipped++; why.Add(p.Blocked); continue; }
+                var (r, _) = Actions.Execute(p, false, watcher.ScanBlocking, userProtected: protect);
                 if (r == ActionResult.NeedsForce)
-                    (r, _) = Actions.Execute(plan with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking, userProtected: protect);
+                    (r, _) = Actions.Execute(p with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking, userProtected: protect);
                 if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++; else { failed++; why.Add(r.ToString()); }
+                progress(i + 1, s.Name);
             }
             return (ok, failed, skipped, why);
-        }).ContinueWith(t => Dispatcher.Invoke(() =>
-        {
-            var (ok, failed, skipped, why) = t.IsFaulted ? (0, chosen.Count, 0, [t.Exception?.GetBaseException().Message ?? ""]) : t.Result;
-            svcBulkOutcome = L.T(
-                $"✓ {ok} kapandı" + (failed > 0 ? $" · ⚠ {failed} kapanmadı" : "") + (skipped > 0 ? $" · {skipped} atlandı" : ""),
-                $"✓ {ok} closed" + (failed > 0 ? $" · ⚠ {failed} failed" : "") + (skipped > 0 ? $" · {skipped} skipped" : ""))
-                + (why.Count > 0 ? "\n" + string.Join("\n", why.GroupBy(w => w).Select(g => $"{g.Count()} × {g.Key}")) : "");
-            svcBulk = Bulk.Done;
-            watcher.ScanNow();
-            Render();
-        }));
+        }, _ => watcher.ScanNow());
+        Render();
     }
 
     void PortsTab(ScanResult scan, StackPanel into)
@@ -391,10 +399,11 @@ public sealed partial class FlyoutWindow
 
                 var ownerView = s.Processes.FirstOrDefault(x => x.Pid == p.Pid);
                 var portKey = ownerView != null ? $"port:{ownerView.Id.Pid}:{ownerView.Id.CreateTime}:{p.Port}" : $"port:{p.Pid}:{p.Port}";
-                if (ownerView != null && scan.All.FirstOrDefault(x => x.Id == ownerView.Id) is { } owner)
+                var portJob = ActiveJobBlock(portKey);
+                if (portJob == null && ownerView != null && scan.All.FirstOrDefault(x => x.Id == ownerView.Id) is { } owner)
                 {
                     var close = Button(L.T("Kapat...", "Close..."), () =>
-                        StartPlan(Actions.Plan(owner, $":{p.Port} {owner.Image} PID {owner.Pid}", s.Key, scan, DateTime.UtcNow, UserProtected()), portKey),
+                        StartPlan(Actions.Plan(owner, $":{p.Port} {owner.Image} PID {owner.Pid}", s.Key, scan, DateTime.UtcNow, UserProtected()), portKey, $":{p.Port} {owner.Image}"),
                         Theme.Hot, !Holding);
                     close.Margin = new Thickness(4, 0, -6, 0);
                     close.ToolTip = L.T("Portu tutan süreci (ve altındakileri) kapatır.", "Closes the process holding the port (and what it started).");
@@ -403,7 +412,8 @@ public sealed partial class FlyoutWindow
                 }
 
                 sp.Children.Add(g);
-                if (planKey == portKey && stage != Stage.None) sp.Children.Add(ConfirmBlock());
+                if (portJob != null) sp.Children.Add(portJob);
+                else if (planKey == portKey && stage != Stage.None) sp.Children.Add(ConfirmBlock());
             }
 
             into.Children.Add(card);

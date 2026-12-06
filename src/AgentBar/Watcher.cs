@@ -71,6 +71,12 @@ public sealed class Watcher
     readonly CpuSampler cpu = new();
     readonly CancellationTokenSource stop = new();
     readonly ResidueTracker residues = new();
+    public CloseTracker Closer { get; }
+
+    public Watcher()
+    {
+        Closer = new CloseTracker(action => _ = ui.BeginInvoke(action));
+    }
     SavedState state = SavedState.Load();
     DateTime lastSave = DateTime.MinValue;
     // LastActive: when CPU/service use was last seen; null = not seen active since AgentBar started watching it

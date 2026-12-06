@@ -13,7 +13,7 @@ public sealed partial class FlyoutWindow : CardWindow
 {
     public enum Page { Agent, Residues, Services, Details, Idle, Temp }
 
-    enum Stage { None, Confirm, Running, NeedsForce, ConfirmForce, Done }
+    enum Stage { None, Confirm, Done }
 
     readonly Watcher watcher;
     readonly PanelWindow panel;
@@ -25,6 +25,7 @@ public sealed partial class FlyoutWindow : CardWindow
     ActionPlan? plan;
     TextBlock? expirationText;
     string? planKey;   // the session key or residue PID the plan belongs to
+    string? planLabel; // concise label shown in background close notifications
     Stage stage;
     string? outcome;
     bool confirmPurge;
@@ -39,17 +40,20 @@ public sealed partial class FlyoutWindow : CardWindow
         this.panel = panel;
         countdown = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
         {
-            if (plan != null && stage is Stage.Confirm or Stage.ConfirmForce && plan.Expired(DateTime.UtcNow)) { stage = Stage.None; plan = null; planKey = null; Render(); }
-            if (plan is { } current && expirationText != null && stage is (Stage.Confirm or Stage.ConfirmForce))
+            if (plan != null && stage == Stage.Confirm && plan.Expired(DateTime.UtcNow)) { stage = Stage.None; plan = null; planKey = null; planLabel = null; Render(); }
+            if (plan is { } current && expirationText != null && stage == Stage.Confirm)
                 expirationText.Text = TimeRemaining(current);
+            watcher.Closer.PruneExpired(DateTime.UtcNow);
         }, Dispatcher);
         watcher.Changed += () => { if (IsVisible && page is not Page.Details and not Page.Temp && !Holding && !IsKeyboardFocusWithin) Render(); };
+        watcher.Closer.Changed += () => { if (IsVisible && page is not Page.Details and not Page.Temp && !Holding && !IsKeyboardFocusWithin) Render(); };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Cancel(); e.Handled = true; } };
     }
 
     /// True while a confirmation is waiting: the panel must stay open.
-    public bool Holding => IsVisible && (stage is Stage.Confirm or Stage.ConfirmForce or Stage.Running or Stage.NeedsForce || bulk is Bulk.Confirm or Bulk.Running
-        || svcBulk is Bulk.Confirm or Bulk.Running || temp is TempStage.Confirm or TempStage.Running or TempStage.Scanning);
+    /// Confirmed close operations run in the background via Watcher.Closer and never block closing the window.
+    public bool Holding => IsVisible && (stage == Stage.Confirm || bulk == Bulk.Confirm
+        || svcBulk == Bulk.Confirm || temp is TempStage.Confirm or TempStage.Running or TempStage.Scanning);
 
     public void Open(Page p, string? agentId)
     {
@@ -61,14 +65,14 @@ public sealed partial class FlyoutWindow : CardWindow
         agent = agentId;
         stage = Stage.None;
         plan = null;
+        planKey = null;
+        planLabel = null;
         outcome = null;
         confirmPurge = false;
         bulk = Bulk.None;
         bulkSkip.Clear();
-        bulkOutcome = null;
         svcBulk = Bulk.None;
         svcBulkTargets = [];
-        svcBulkOutcome = null;
         if (p == Page.Services)
             serviceTab = watcher.Last?.Sessions.Any(s => s.Kind == AgentKind.Service) == false ? ServiceTab.Ports : ServiceTab.Services;
         if (p == Page.Temp && temp is not TempStage.Running) temp = TempStage.None;
@@ -85,18 +89,22 @@ public sealed partial class FlyoutWindow : CardWindow
         countdown.Stop();
         stage = Stage.None;
         plan = null;
+        planKey = null;
+        planLabel = null;
         Hide();
     }
 
     void Cancel()
     {
-        if (stage == Stage.Running || bulk == Bulk.Running || svcBulk == Bulk.Running || temp == TempStage.Running) return;
+        if (temp == TempStage.Running) return;
         if (bulk == Bulk.Confirm) bulk = Bulk.None;
         if (svcBulk == Bulk.Confirm) svcBulk = Bulk.None;
         if (temp == TempStage.Confirm) temp = TempStage.List;
         confirmPurge = aiConfirmDelete = false;
         stage = Stage.None;
         plan = null;
+        planKey = null;
+        planLabel = null;
         Render();
     }
 
@@ -219,6 +227,7 @@ public sealed partial class FlyoutWindow : CardWindow
         foreach (var (text, sev) in PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s), watcher.GpuFor(s))) tags.Children.Add(Chip(text, sev));
         sp.Children.Add(tags);
 
+        if (ActiveJobBlock(s.Key) is { } jobBlock) { sp.Children.Add(jobBlock); return sp; }
         if (planKey == s.Key && stage != Stage.None) { sp.Children.Add(ConfirmBlock()); return sp; }
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-7, 3, 0, 0) };
@@ -253,7 +262,7 @@ public sealed partial class FlyoutWindow : CardWindow
         buttons.Children.Add(Button(L.T("Oturumu kapat...", "Close session..."), () =>
         {
             if (root == null) return;
-            StartPlan(Actions.Plan(root, $"{s.Name} PID {s.RootPid}", s.Key, scan, DateTime.UtcNow, UserProtected()), s.Key);
+            StartPlan(Actions.Plan(root, $"{s.Name} PID {s.RootPid}", s.Key, scan, DateTime.UtcNow, UserProtected()), s.Key, s.Name);
         }, Theme.Hot, root != null && !Holding));
         sp.Children.Add(buttons);
         if (aiAnswers.TryGetValue(s.Key, out var answer))
@@ -327,11 +336,12 @@ public sealed partial class FlyoutWindow : CardWindow
             tags.Children.Add(Chip(L.T($"ilişki {r.Level} ({r.Score})", $"relation {r.Level} ({r.Score})"), r.Score >= 70 ? Severity.Warn : Severity.Info));
             foreach (var why in r.Reasons) tags.Children.Add(Chip(why, Severity.Info));
             sp.Children.Add(tags);
-            if (planKey == key && stage != Stage.None) sp.Children.Add(ConfirmBlock());
+            if (ActiveJobBlock(key) is { } jobBlock) sp.Children.Add(jobBlock);
+            else if (planKey == key && stage != Stage.None) sp.Children.Add(ConfirmBlock());
             else
             {
                 var b = Button(L.T("Kapat...", "Close..."), () =>
-                    StartPlan(Actions.Plan(r.Proc, $"{r.Proc.Image} PID {r.Proc.Pid}", null, scan, DateTime.UtcNow, UserProtected()), key), Theme.Hot, !Holding);
+                    StartPlan(Actions.Plan(r.Proc, $"{r.Proc.Image} PID {r.Proc.Pid}", null, scan, DateTime.UtcNow, UserProtected()), key, r.Proc.Image), Theme.Hot, !Holding);
                 b.Margin = new Thickness(-7, 3, 0, 0);
                 b.HorizontalAlignment = HorizontalAlignment.Left;
                 sp.Children.Add(b);
@@ -342,13 +352,79 @@ public sealed partial class FlyoutWindow : CardWindow
 
     // MARK: confirmation
 
-    void StartPlan(ActionPlan p, string key)
+    void StartPlan(ActionPlan p, string key, string label)
     {
         plan = p;
         planKey = key;
+        planLabel = label;
         stage = Stage.Confirm;
         outcome = null;
         Render();
+    }
+
+    FrameworkElement? ActiveJobBlock(string key)
+    {
+        var job = watcher.Closer.FindByKey(key);
+        if (job == null) return null;
+        if (job.State == CloseJobState.Running)
+            return RunningCloseCard(L.T("Kapatılıyor, en çok 5 sn...", "Closing, up to 5 s..."), fraction: null);
+        if (job.State == CloseJobState.NeedsForce && job.PendingForcePlan is { } fp && !fp.Expired(DateTime.UtcNow))
+            return ForceConfirmBlock(job, fp);
+        return null;
+    }
+
+    static FrameworkElement RunningCloseCard(string text, double? fraction)
+    {
+        var box = new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 6, 0, 4),
+            BorderThickness = new Thickness(1), BorderBrush = Theme.Tint(Theme.Accent, 0.45), Background = Theme.Tint(Theme.Accent, 0.08),
+        };
+        var sp = new StackPanel();
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(Theme.Spinner(13, Theme.Accent).With(s => s.Margin = new Thickness(0, 0, 8, 0)));
+        row.Children.Add(Theme.Text(text, 11.5, Theme.Primary, FontWeights.Medium).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; }));
+        sp.Children.Add(row);
+        sp.Children.Add(Theme.AnimatedProgressBar(fraction, 2.5, Theme.Accent).With(p => p.Margin = new Thickness(0, 7, 0, 0)));
+        box.Child = sp;
+        return box;
+    }
+
+    FrameworkElement ForceConfirmBlock(CloseJob job, ActionPlan p)
+    {
+        var box = new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 6, 0, 4),
+            BorderThickness = new Thickness(1), BorderBrush = Theme.Hot, Background = Theme.Tint(Theme.Hot, 0.07),
+        };
+        var sp = new StackPanel();
+        box.Child = sp;
+        sp.Children.Add(Theme.Text(L.T("Nazik kapatma işe yaramadı", "The gentle close did not work"), 12.5, Theme.Primary, FontWeights.SemiBold));
+        var names = p.Tree.GroupBy(x => x.Image).Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key);
+        sp.Children.Add(Theme.Text(L.T($"Kapanacak {p.Tree.Count} süreç: ", $"{p.Tree.Count} processes close: ") + string.Join(", ", names), 11, Theme.Secondary)
+            .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
+        sp.Children.Add(Theme.Text(L.T("Zorla kapatma (TerminateProcess) süreci anında bitirir. Kaydedilmemiş iş kaybolur, geri alınamaz.",
+            "Force close (TerminateProcess) ends it at once. Unsaved work is lost; this cannot be undone."), 11, Theme.Warn)
+            .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
+        var row = new DockPanel { Margin = new Thickness(0, 6, -6, 0), LastChildFill = false };
+        row.Children.Add(Theme.Text(TimeRemaining(p), 10.5, Theme.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+        var go = Button(L.T("Zorla kapat", "Force close"), () => ConfirmForceJob(job.Id), Theme.Hot);
+        DockPanel.SetDock(go, Dock.Right);
+        row.Children.Add(go);
+        var cancel = Button(L.T("Vazgeç", "Cancel"), () => watcher.Closer.Dismiss(job.Id));
+        DockPanel.SetDock(cancel, Dock.Right);
+        row.Children.Add(cancel);
+        sp.Children.Add(row);
+        return box;
+    }
+
+    void ConfirmForceJob(Guid jobId)
+    {
+        var protect = UserProtected();
+        watcher.Closer.ConfirmForce(
+            jobId,
+            (p, f) => Actions.Execute(p, f, watcher.ScanBlocking, userProtected: protect),
+            onAfterExecute: watcher.ScanNow);
     }
 
     FrameworkElement ConfirmBlock()
@@ -367,14 +443,7 @@ public sealed partial class FlyoutWindow : CardWindow
             sp.Children.Add(Button(L.T("Tamam", "OK"), Cancel).With(b => { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 6, -6, 0); }));
             return box;
         }
-        if (stage == Stage.Running)
-        {
-            sp.Children.Add(Theme.Text(L.T("Kapatılıyor, en çok 5 sn...", "Closing, up to 5 s..."), 12, Theme.Secondary));
-            return box;
-        }
-        var force = stage is Stage.NeedsForce or Stage.ConfirmForce;
-        sp.Children.Add(Theme.Text(force ? L.T("Nazik kapatma işe yaramadı", "The gentle close did not work") : L.T("Kapatılsın mı?", "Close it?"),
-            12.5, Theme.Primary, FontWeights.SemiBold));
+        sp.Children.Add(Theme.Text(L.T("Kapatılsın mı?", "Close it?"), 12.5, Theme.Primary, FontWeights.SemiBold));
         if (p.Blocked is { } why)
         {
             sp.Children.Add(Theme.Text("🔒 " + why, 11.5, Theme.Warn).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
@@ -393,23 +462,19 @@ public sealed partial class FlyoutWindow : CardWindow
                 .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
         if (p.Ports.Count > 0)
             sp.Children.Add(Theme.Text(L.T($"Boşalacak port: {string.Join(", ", p.Ports)}", $"Ports freed: {string.Join(", ", p.Ports)}"), 11, Theme.Secondary));
-        sp.Children.Add(Theme.Text(force
-                ? L.T("Zorla kapatma (TerminateProcess) süreci anında bitirir. Kaydedilmemiş iş kaybolur, geri alınamaz.",
-                    "Force close (TerminateProcess) ends it at once. Unsaved work is lost; this cannot be undone.")
-                : L.T("Önce nazik kapatma denenir (pencere kapatma ya da Ctrl+C). Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
-                    "A gentle close comes first (window close or Ctrl+C). Unsaved work may be lost; this cannot be undone."),
-            11, Theme.Warn).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
+        sp.Children.Add(Theme.Text(L.T("Önce nazik kapatma denenir (pencere kapatma ya da Ctrl+C). Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
+            "A gentle close comes first (window close or Ctrl+C). Unsaved work may be lost; this cannot be undone."), 11, Theme.Warn)
+            .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
         var row = new DockPanel { Margin = new Thickness(0, 6, -6, 0), LastChildFill = false };
         expirationText = Theme.Text(TimeRemaining(p), 10.5, Theme.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center);
         row.Children.Add(expirationText);
-        var go = Button(force ? L.T("Zorla kapat", "Force close") : L.T("Kapat", "Close"), () => Run(force), Theme.Hot);
+        var go = Button(L.T("Kapat", "Close"), () => Run(false), Theme.Hot);
         DockPanel.SetDock(go, Dock.Right);
         row.Children.Add(go);
         var cancel = Button(L.T("Vazgeç", "Cancel"), Cancel);
         DockPanel.SetDock(cancel, Dock.Right);
         row.Children.Add(cancel);
         sp.Children.Add(row);
-        if (stage == Stage.NeedsForce) stage = Stage.ConfirmForce;
         return box;
     }
 
@@ -422,31 +487,19 @@ public sealed partial class FlyoutWindow : CardWindow
     void Run(bool force)
     {
         var p = plan!;
-        stage = Stage.Running;
+        var key = planKey ?? p.Target.Id.ToString();
+        var label = planLabel ?? p.Title;
+        // Hand off to Watcher.Closer so closing continues in the background even if the flyout or panel closes.
+        stage = Stage.None;
+        plan = null;
+        planKey = null;
+        planLabel = null;
+        var protect = UserProtected();
+        watcher.Closer.StartSingle(
+            p, force, key, label,
+            (actionPlan, isForce) => Actions.Execute(actionPlan, isForce, watcher.ScanBlocking, userProtected: protect),
+            onAfterExecute: watcher.ScanNow);
         Render();
-        var protect = watcher.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        Task.Run(() => Actions.Execute(p, force, watcher.ScanBlocking, userProtected: protect)).ContinueWith(t => Dispatcher.Invoke(() =>
-        {
-            var (result, detail) = t.IsFaulted ? (ActionResult.Failed, t.Exception?.GetBaseException().Message ?? "") : t.Result;
-            if (result == ActionResult.NeedsForce)
-            {
-                // a fresh window for the second confirmation
-                plan = p with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl };
-                stage = Stage.NeedsForce;
-            }
-            else
-            {
-                stage = Stage.Done;
-                outcome = result switch
-                {
-                    ActionResult.Success => "✓ " + detail,
-                    ActionResult.AlreadyExited => "✓ " + detail,
-                    _ => "⚠ " + detail,
-                };
-            }
-            watcher.ScanNow();
-            Render();
-        }));
     }
 
     ISet<string> UserProtected() => watcher.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);

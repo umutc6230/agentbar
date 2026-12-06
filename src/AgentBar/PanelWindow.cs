@@ -150,13 +150,18 @@ public sealed class PanelWindow : CardWindow
     {
         this.watcher = watcher;
         Flyout = new FlyoutWindow(watcher, this);
-        tick = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => RenderAge(), Dispatcher);
+        tick = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
+        {
+            RenderAge();
+            watcher.Closer.PruneExpired(DateTime.UtcNow);
+        }, Dispatcher);
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) tick.Start();
             else { tick.Stop(); Flyout.Close(force: true); }
         };
         watcher.Changed += () => { if (IsVisible && !IsKeyboardFocusWithin) { Render(); Relayout?.Invoke(); } };
+        watcher.Closer.Changed += () => { if (IsVisible) { Render(); Relayout?.Invoke(); } };
     }
 
     /// Set by the strip: re-lay the panel after its height changed.
@@ -198,6 +203,8 @@ public sealed class PanelWindow : CardWindow
         var header = new StackPanel();
         header.Children.Add(Header());
         header.Children.Add(Hairline());
+        if (CloseStatusBanner(watcher.Closer.Snapshot()) is { } banner)
+            header.Children.Add(banner);
         var scan = watcher.Last;
         if (scan == null)
         {
@@ -277,6 +284,121 @@ public sealed class PanelWindow : CardWindow
         Theme.StyleScrolling(bodyScroll);
         frame.Children.Add(bodyScroll);
         return frame;
+    }
+
+    FrameworkElement? CloseStatusBanner(IReadOnlyList<CloseJob> jobs)
+    {
+        if (jobs.Count == 0) return null;
+        var host = new StackPanel { Margin = new Thickness(10, 6, 10, 2) };
+        var running = jobs.Where(j => j.State == CloseJobState.Running).ToList();
+        var needsForce = jobs.Where(j => j.State == CloseJobState.NeedsForce && j.PendingForcePlan is { } fp && !fp.Expired(DateTime.UtcNow)).ToList();
+
+        if (running.Count > 0)
+        {
+            var primary = running[0];
+            string text;
+            double? fraction = null;
+            if (running.Count > 1)
+            {
+                var cur = primary.CurrentItem ?? primary.Label;
+                text = L.T($"Kapatılıyor ({running.Count} işlem) · {cur}", $"Closing ({running.Count} tasks) · {cur}");
+            }
+            else if (primary.IsBulk)
+            {
+                var cur = primary.CurrentItem ?? primary.Label;
+                text = L.T($"Kapatılıyor ({primary.Completed}/{primary.Total}) · {cur}",
+                    $"Closing ({primary.Completed}/{primary.Total}) · {cur}");
+                if (primary.Completed > 0) fraction = (double)primary.Completed / primary.Total;
+            }
+            else
+            {
+                text = L.T($"Kapatılıyor · {primary.Label}", $"Closing · {primary.Label}");
+            }
+
+            var box = new Border
+            {
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 6, 9, 7),
+                Background = Theme.Tint(Theme.Accent, 0.11),
+                BorderBrush = Theme.Tint(Theme.Accent, 0.42),
+                BorderThickness = new Thickness(1),
+            };
+            var sp = new StackPanel();
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.Children.Add(Theme.Spinner(13, Theme.Accent).With(s => s.Margin = new Thickness(0, 0, 7, 0)));
+            var label = Theme.Text(text, 11.5, Theme.Primary, FontWeights.Medium)
+                .With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = text; });
+            Grid.SetColumn(label, 1);
+            row.Children.Add(label);
+            sp.Children.Add(row);
+            sp.Children.Add(Theme.AnimatedProgressBar(fraction, 2.5, Theme.Accent).With(p => p.Margin = new Thickness(0, 6, 0, 0)));
+            box.Child = sp;
+            host.Children.Add(box);
+        }
+
+        if (needsForce.Count > 0)
+        {
+            var job = needsForce[0];
+            var box = new Border
+            {
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 6, 7, 5),
+                Margin = new Thickness(0, running.Count > 0 ? 4 : 0, 0, 0),
+                Background = Theme.Tint(Theme.Hot, 0.10),
+                BorderBrush = Theme.Tint(Theme.Hot, 0.5),
+                BorderThickness = new Thickness(1),
+            };
+            var sp = new StackPanel();
+            sp.Children.Add(Theme.Text(L.T($"⚠ Nazik kapatma yetmedi · {job.Label}", $"⚠ Gentle close failed · {job.Label}"),
+                11.5, Theme.Primary, FontWeights.SemiBold).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = job.Label; }));
+            var actions = new DockPanel { Margin = new Thickness(0, 3, -4, -1), LastChildFill = false };
+            var sec = Math.Max(0, (int)(job.PendingForcePlan!.ExpiresUtc - DateTime.UtcNow).TotalSeconds);
+            actions.Children.Add(Theme.Text(L.T($"{sec} sn", $"{sec} s"), 10.5, Theme.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+            var forceBtn = Button(L.T("Zorla kapat", "Force close"), () =>
+            {
+                var protect = watcher.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                watcher.Closer.ConfirmForce(
+                    job.Id,
+                    (p, f) => Actions.Execute(p, f, watcher.ScanBlocking, userProtected: protect),
+                    onAfterExecute: watcher.ScanNow);
+            }, Theme.Hot);
+            DockPanel.SetDock(forceBtn, Dock.Right);
+            actions.Children.Add(forceBtn);
+            var dismissBtn = Button(L.T("Vazgeç", "Cancel"), () => watcher.Closer.Dismiss(job.Id), Theme.Secondary);
+            DockPanel.SetDock(dismissBtn, Dock.Right);
+            actions.Children.Add(dismissBtn);
+            sp.Children.Add(actions);
+            box.Child = sp;
+            host.Children.Add(box);
+        }
+
+        if (running.Count == 0 && needsForce.Count == 0)
+        {
+            var done = jobs[0];
+            var ok = done.State == CloseJobState.Done;
+            var tint = ok ? Theme.Good : Theme.Warn;
+            var firstLine = (done.Outcome ?? "").Split('\n')[0];
+            var box = new Border
+            {
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 5, 5, 5),
+                Background = Theme.Tint(tint, 0.10),
+                BorderBrush = Theme.Tint(tint, 0.4),
+                BorderThickness = new Thickness(1),
+            };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(Theme.Text(firstLine, 11.5, Theme.Primary, FontWeights.Medium)
+                .With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = done.Outcome; }));
+            var close = Button("✕", () => watcher.Closer.Dismiss(done.Id), Theme.Secondary)
+                .With(b => { b.Padding = new Thickness(5, 1, 5, 1); b.Margin = new Thickness(4, 0, 0, 0); });
+            Grid.SetColumn(close, 1);
+            row.Children.Add(close);
+            box.Child = row;
+            host.Children.Add(box);
+        }
+
+        return host.Children.Count > 0 ? host : null;
     }
 
     FrameworkElement Header()
