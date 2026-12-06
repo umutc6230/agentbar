@@ -5,6 +5,21 @@ public enum Severity { Info, Warn, Danger }
 
 public enum SessionState { Watching, Working, Idle, Waiting }
 
+/// Processes grouped by executable image for the "RAM loads" view, ordered by total private memory.
+public sealed record MemoryGroup(
+    string Image,
+    long PrivateBytes,
+    long WorkingSet,
+    double ShareOfPhysical,
+    IReadOnlyList<ProcInfo> Processes,
+    IReadOnlyList<ProcInfo> Closable,
+    string? OwnerLabel,
+    AgentKind? OwnerKind,
+    string? OwnerSessionKey)
+{
+    public bool Protected => Closable.Count == 0;
+}
+
 public static class PanelRows
 {
     public static readonly TimeSpan IdleAfter = TimeSpan.FromMinutes(5);
@@ -101,6 +116,47 @@ public static class PanelRows
         }
         foreach (var t in tops) Walk(t, 0);
         return rows;
+    }
+
+    /// Top memory-consuming applications grouped by image name, ordered by total private bytes descending.
+    public static List<MemoryGroup> MemoryHogs(ScanResult scan, ISet<string>? userProtected = null, int maxGroups = 30)
+    {
+        var totalPhys = Math.Max(1L, scan.System.TotalPhysical);
+        var ownerByPid = new Dictionary<ProcId, SessionView>();
+        foreach (var s in scan.Sessions)
+            foreach (var pv in s.Processes)
+                ownerByPid.TryAdd(pv.Id, s);
+
+        return scan.All
+            .Where(p => p.Pid != 0 && p.PrivateBytes >= (1L << 20))
+            .GroupBy(p => p.Image, StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var procs = g.OrderByDescending(p => p.PrivateBytes).ToList();
+                var sessions = procs.Select(p => ownerByPid.TryGetValue(p.Id, out var s) ? s : null)
+                    .OfType<SessionView>().DistinctBy(s => s.Key).ToList();
+                var primarySession = sessions.FirstOrDefault();
+                var serviceChosen = sessions.Any(s => s.Kind == AgentKind.Service);
+                var closable = procs.Where(p => !Guard.AlwaysProtected(p, userProtected, serviceChosen)).ToList();
+                var priv = procs.Sum(p => p.PrivateBytes);
+                var ws = procs.Sum(p => p.WorkingSet);
+                var ownerLabel = sessions.Count == 1 ? primarySession!.Name
+                    : sessions.Count > 1 ? $"{primarySession!.Name} +{sessions.Count - 1}"
+                    : null;
+                return new MemoryGroup(
+                    procs[0].Image,
+                    priv,
+                    ws,
+                    Math.Clamp((double)priv / totalPhys, 0, 1),
+                    procs,
+                    closable,
+                    ownerLabel,
+                    primarySession?.Kind,
+                    sessions.Count == 1 ? primarySession!.Key : null);
+            })
+            .OrderByDescending(x => x.PrivateBytes)
+            .Take(maxGroups)
+            .ToList();
     }
 
     /// 42 sn, 7 dk, 3 sa, 2 gün (or English).

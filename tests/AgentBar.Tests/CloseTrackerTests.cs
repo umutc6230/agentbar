@@ -156,4 +156,43 @@ public sealed class CloseTrackerTests
 
         gate.Set();
     }
+
+    [Fact]
+    public void MemoryHogs_GroupsByImage_OrdersByPrivateBytes_AndRespectsGuards()
+    {
+        var ownSession = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+        var chrome1 = new ProcInfo(2001, 100, 1000, "chrome.exe", ownSession, 10, 0, 600L << 20, 500L << 20);
+        var chrome2 = new ProcInfo(2002, 2001, 1001, "CHROME.EXE", ownSession, 8, 0, 900L << 20, 800L << 20);
+        var svchost = new ProcInfo(500, 4, 100, "svchost.exe", ownSession, 5, 0, 400L << 20, 400L << 20);
+        var custom = new ProcInfo(3001, 100, 1002, "myapp.exe", ownSession, 2, 0, 200L << 20, 200L << 20);
+        var tiny = new ProcInfo(3002, 100, 1003, "tiny.exe", ownSession, 1, 0, 100_000, 100_000);
+        var idle = new ProcInfo(0, 0, 0, "System Idle Process", 0, 1, 0, 0, 999L << 20);
+
+        var sys = new SystemView(16L << 30, 4L << 30, 12L << 30, 32L << 30, 10, 0, 0, new CapacityEstimate(null, 0, 0, 0, null));
+        var scan = new ScanResult(DateTime.UtcNow, 6, 0, sys, [])
+        {
+            All = [chrome1, chrome2, svchost, custom, tiny, idle],
+        };
+
+        var userProtected = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "myapp.exe" };
+        var groups = PanelRows.MemoryHogs(scan, userProtected);
+
+        // PID 0 and <1MB tiny.exe excluded -> 3 groups: chrome (1300M), svchost (400M), myapp (200M)
+        Assert.Equal(3, groups.Count);
+        Assert.Equal("CHROME.EXE", groups[0].Image, ignoreCase: true);
+        Assert.Equal(1300L << 20, groups[0].PrivateBytes);
+        Assert.Equal(2, groups[0].Processes.Count);
+        Assert.False(groups[0].Protected);
+        Assert.Equal(2, groups[0].Closable.Count);
+
+        // svchost.exe is hard-guard protected
+        Assert.Equal("svchost.exe", groups[1].Image);
+        Assert.True(groups[1].Protected);
+        Assert.Empty(groups[1].Closable);
+
+        // myapp.exe is user-protected
+        Assert.Equal("myapp.exe", groups[2].Image);
+        Assert.True(groups[2].Protected);
+        Assert.Empty(groups[2].Closable);
+    }
 }

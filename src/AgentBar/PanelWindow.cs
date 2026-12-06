@@ -167,6 +167,9 @@ public sealed class PanelWindow : CardWindow
     /// Set by the strip: re-lay the panel after its height changed.
     public Action? Relayout { get; set; }
 
+    /// Optional active auto-close countdown running in the background after its toast auto-hid.
+    public Func<(int Count, int SecondsLeft, string Summary, Action Cancel, Action ConfirmNow)?>? ActiveCountdown { get; set; }
+
     public void Render()
     {
         var offset = bodyScroll?.VerticalOffset ?? 0;
@@ -205,6 +208,8 @@ public sealed class PanelWindow : CardWindow
         header.Children.Add(Hairline());
         if (CloseStatusBanner(watcher.Closer.Snapshot()) is { } banner)
             header.Children.Add(banner);
+        if (CountdownBanner() is { } cdBanner)
+            header.Children.Add(cdBanner);
         var scan = watcher.Last;
         if (scan == null)
         {
@@ -242,7 +247,7 @@ public sealed class PanelWindow : CardWindow
                 .With(t => { t.Margin = new Thickness(12, 3, 12, 3); t.ToolTip = string.Join("\n", watcher.WslAgents.Select(w => $"{w.Distro}: {w.Name} PID {w.Pid} {L.Bytes(w.RssBytes)}")); });
             col.Children.Add(line);
         }
-        if (residues.Count > 0 || services.Count > 0) col.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 4)));
+        if (residues.Count > 0 || services.Count > 0 || scan.All.Count > 0) col.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 4)));
         if (residues.Count > 0)
         {
             var line = new StackPanel { Orientation = Orientation.Horizontal };
@@ -269,6 +274,22 @@ public sealed class PanelWindow : CardWindow
             line.Children.Add(meta);
             col.Children.Add(Row(line, () => Flyout.Open(FlyoutWindow.Page.Services, null)));
         }
+        var topRam = PanelRows.MemoryHogs(scan, watcher.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase), maxGroups: 1).FirstOrDefault();
+        if (topRam != null)
+        {
+            var line = new Grid();
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.Children.Add(Theme.Text(L.T("RAM yükleri", "Memory loads"), 12.5, Theme.Primary, FontWeights.SemiBold)
+                .With(t => t.VerticalAlignment = VerticalAlignment.Center));
+            var topName = topRam.Image.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && topRam.Image.Length > 4
+                ? topRam.Image[..^4] : topRam.Image;
+            var meta = Theme.Text($"{topName} {L.Bytes(topRam.PrivateBytes)}", 11, topRam.ShareOfPhysical >= 0.15 ? Theme.Warn : Theme.Secondary)
+                .With(t => { t.Margin = new Thickness(6, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; t.MaxWidth = 128; });
+            Grid.SetColumn(meta, 1);
+            line.Children.Add(meta);
+            col.Children.Add(Row(line, () => Flyout.Open(FlyoutWindow.Page.Memory, null)));
+        }
         col.Children.Add(Hairline().With(h => h.Margin = new Thickness(0, 4, 0, 0)));
         var frame = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);
@@ -284,6 +305,38 @@ public sealed class PanelWindow : CardWindow
         Theme.StyleScrolling(bodyScroll);
         frame.Children.Add(bodyScroll);
         return frame;
+    }
+
+    FrameworkElement? CountdownBanner()
+    {
+        if (ActiveCountdown?.Invoke() is not { } cd) return null;
+        var box = new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 6, 7, 5), Margin = new Thickness(10, 6, 10, 2),
+            Background = Theme.Tint(Theme.Warn, 0.11),
+            BorderBrush = Theme.Tint(Theme.Warn, 0.45),
+            BorderThickness = new Thickness(1),
+        };
+        var sp = new StackPanel();
+        sp.Children.Add(Theme.Text(
+            L.T($"⏱ {cd.Count} boşta oturum · {cd.SecondsLeft} sn", $"⏱ {cd.Count} idle session(s) · {cd.SecondsLeft} s"),
+            11.5, Theme.Warn, FontWeights.SemiBold).With(t => t.ToolTip = cd.Summary));
+        var actions = new Grid { Margin = new Thickness(0, 2, -4, -1) };
+        actions.ColumnDefinitions.Add(new ColumnDefinition());
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var summary = Theme.Text(cd.Summary, 10.5, Theme.Secondary)
+            .With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; t.Margin = new Thickness(0, 0, 4, 0); });
+        actions.Children.Add(summary);
+        var cancelBtn = Button(L.T("İptal", "Cancel"), cd.Cancel, Theme.Secondary);
+        Grid.SetColumn(cancelBtn, 1);
+        actions.Children.Add(cancelBtn);
+        var nowBtn = Button(L.T("Şimdi kapat", "Close now"), cd.ConfirmNow, Theme.Warn);
+        Grid.SetColumn(nowBtn, 2);
+        actions.Children.Add(nowBtn);
+        sp.Children.Add(actions);
+        box.Child = sp;
+        return box;
     }
 
     FrameworkElement? CloseStatusBanner(IReadOnlyList<CloseJob> jobs)
@@ -431,18 +484,25 @@ public sealed class PanelWindow : CardWindow
     }
 
     /// RAM, CPU and commit side by side: label, value, a thin bar; one summary line below.
-    FrameworkElement SystemBlock(ScanResult scan) => SystemBlock(scan, watcher.Awake);
+    FrameworkElement SystemBlock(ScanResult scan) => SystemBlock(scan, watcher.Awake, () => Flyout.Open(FlyoutWindow.Page.Memory, null));
 
-    static FrameworkElement SystemBlock(ScanResult scan, bool awakeNow)
+    static FrameworkElement SystemBlock(ScanResult scan, bool awakeNow, Action? openMemory = null)
     {
         var s = scan.System;
         var level = StripModel.From(scan, false).Level;
         var ramFill = level switch { MemoryLevel.Critical => Theme.Hot, MemoryLevel.Low => Theme.Warn, _ => Theme.Accent };
         var g = new Grid { Margin = new Thickness(12, 8, 12, 2) };
         for (var i = 0; i < 3; i++) g.ColumnDefinitions.Add(new ColumnDefinition());
-        void Cell(int col, string label, double? frac, Brush fill, string tip)
+        void Cell(int col, string label, double? frac, Brush fill, string tip, Action? click = null)
         {
-            var sp = new StackPanel { Margin = new Thickness(col == 0 ? 0 : 6, 0, col == 2 ? 0 : 6, 0), ToolTip = tip };
+            var sp = new StackPanel
+            {
+                Margin = new Thickness(col == 0 ? 0 : 6, 0, col == 2 ? 0 : 6, 0),
+                ToolTip = tip,
+                Background = Brushes.Transparent,
+                Cursor = click != null ? Cursors.Hand : Cursors.Arrow,
+            };
+            if (click != null) sp.MouseLeftButtonUp += (_, e) => { e.Handled = true; click(); };
             var top = new DockPanel();
             top.Children.Add(Theme.Text(label, 11, Theme.Secondary));
             var v = Theme.Text(frac is { } f ? $"%{Math.Round(f * 100):F0}" : "-", 11.5, Theme.Primary, FontWeights.SemiBold)
@@ -455,7 +515,8 @@ public sealed class PanelWindow : CardWindow
             g.Children.Add(sp);
         }
         Cell(0, "RAM", 1 - (double)s.AvailablePhysical / Math.Max(1, s.TotalPhysical), ramFill,
-            L.T($"{PanelRows.Gb(s.AvailablePhysical)} boş / {PanelRows.Gb(s.TotalPhysical)}", $"{PanelRows.Gb(s.AvailablePhysical)} free of {PanelRows.Gb(s.TotalPhysical)}"));
+            L.T($"{PanelRows.Gb(s.AvailablePhysical)} boş / {PanelRows.Gb(s.TotalPhysical)} · RAM yüklerini görmek için tıkla",
+                $"{PanelRows.Gb(s.AvailablePhysical)} free of {PanelRows.Gb(s.TotalPhysical)} · Click to view memory loads"), openMemory);
         Cell(1, "CPU", s.Cpu / 100, Theme.Accent, L.T("Tüm çekirdekler", "All cores"));
         Cell(2, "Commit", (double)s.CommitUsed / Math.Max(1, s.CommitLimit), Theme.Accent,
             $"{PanelRows.Gb(s.CommitUsed)} / {PanelRows.Gb(s.CommitLimit)}");

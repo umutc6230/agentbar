@@ -39,7 +39,16 @@ public sealed class StripWindow : System.Windows.Window
     {
         this.watcher = watcher;
         this.secondaryTray = secondaryTray;
-        Panel = new PanelWindow(watcher) { Relayout = PlacePanel };
+        Panel = new PanelWindow(watcher)
+        {
+            Relayout = PlacePanel,
+            ActiveCountdown = () => toast.IsCountdownActive
+                ? (toast.CountdownItems.Count, toast.CountdownSecondsLeft,
+                    string.Join(", ", toast.CountdownItems.Take(2).Select(i => i.Session.Name)),
+                    toast.CancelCountdown, toast.ConfirmCountdownNow)
+                : null,
+        };
+        toast.CountdownChanged += () => { if (Panel.IsVisible) { Panel.Render(); PlacePanel(); } };
         HoldPanel = () => Panel.Flyout.Holding;
         hover = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Input, (_, _) => Track(), Dispatcher);
         WindowStyle = WindowStyle.None;

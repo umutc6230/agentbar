@@ -11,7 +11,7 @@ namespace AgentBar;
 /// never in a system dialog.
 public sealed partial class FlyoutWindow : CardWindow
 {
-    public enum Page { Agent, Residues, Services, Details, Idle, Temp }
+    public enum Page { Agent, Residues, Services, Details, Idle, Temp, Memory }
 
     enum Stage { None, Confirm, Done }
 
@@ -53,7 +53,7 @@ public sealed partial class FlyoutWindow : CardWindow
     /// True while a confirmation is waiting: the panel must stay open.
     /// Confirmed close operations run in the background via Watcher.Closer and never block closing the window.
     public bool Holding => IsVisible && (stage == Stage.Confirm || bulk == Bulk.Confirm
-        || svcBulk == Bulk.Confirm || temp is TempStage.Confirm or TempStage.Running or TempStage.Scanning);
+        || svcBulk == Bulk.Confirm || memConfirmImage != null || temp is TempStage.Confirm or TempStage.Running or TempStage.Scanning);
 
     public void Open(Page p, string? agentId)
     {
@@ -73,6 +73,8 @@ public sealed partial class FlyoutWindow : CardWindow
         bulkSkip.Clear();
         svcBulk = Bulk.None;
         svcBulkTargets = [];
+        memConfirmImage = null;
+        memConfirmProcs = [];
         if (p == Page.Services)
             serviceTab = watcher.Last?.Sessions.Any(s => s.Kind == AgentKind.Service) == false ? ServiceTab.Ports : ServiceTab.Services;
         if (p == Page.Temp && temp is not TempStage.Running) temp = TempStage.None;
@@ -99,6 +101,7 @@ public sealed partial class FlyoutWindow : CardWindow
         if (temp == TempStage.Running) return;
         if (bulk == Bulk.Confirm) bulk = Bulk.None;
         if (svcBulk == Bulk.Confirm) svcBulk = Bulk.None;
+        if (memConfirmImage != null) { memConfirmImage = null; memConfirmProcs = []; }
         if (temp == TempStage.Confirm) temp = TempStage.List;
         confirmPurge = aiConfirmDelete = false;
         stage = Stage.None;
@@ -152,6 +155,7 @@ public sealed partial class FlyoutWindow : CardWindow
             Page.Services => L.T("Servisler ve portlar", "Services and ports"),
             Page.Idle => L.T("Boştaki oturumlar", "Idle sessions"),
             Page.Temp => L.T("Geçici dosyalar", "Temporary files"),
+            Page.Memory => L.T("RAM yükleri", "Memory loads"),
             _ => L.T("Ayrıntılar", "Details"),
         };
         var head = new Grid { Margin = new Thickness(12, 8, 8, 7) };
@@ -175,16 +179,18 @@ public sealed partial class FlyoutWindow : CardWindow
                 case Page.Services: ServicePage(scan, content); break;
                 case Page.Idle: IdlePage(scan, content); break;
                 case Page.Temp: TempPage(content); break;
+                case Page.Memory: MemoryPage(scan, content); break;
                 default: DetailsPage(content); break;
             }
         }
         if (page == Page.Details) DetailsTabs(col);
         if (page == Page.Services) ServiceTabs(scan, col);
+        if (page == Page.Memory) MemoryTabs(scan, col);
         pageScroll = new ScrollViewer
         {
             Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false,
             MaxHeight = Math.Max(60, panel.CurrentWorkArea.Height - 140),
-            Height = page is Page.Details or Page.Services ? Math.Clamp(panel.CurrentWorkArea.Height - 140, 60, 480) : double.NaN,
+            Height = page is Page.Details or Page.Services or Page.Memory ? Math.Clamp(panel.CurrentWorkArea.Height - 140, 60, 480) : double.NaN,
         };
         Theme.StyleScrolling(pageScroll);
         col.Children.Add(pageScroll);

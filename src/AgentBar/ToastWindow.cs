@@ -11,11 +11,15 @@ namespace AgentBar;
 public sealed class ToastWindow : CardWindow
 {
     static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(10);
+    static readonly TimeSpan CountdownPeek = TimeSpan.FromSeconds(2.5);
+    static readonly TimeSpan CountdownLeaveHide = TimeSpan.FromSeconds(1.2);
     readonly DispatcherTimer hide;
+    readonly DispatcherTimer peekHide;
     readonly DispatcherTimer countdown;
     readonly HashSet<ProcId> told = [];
     DateTime last = DateTime.MinValue;
     public Action? Clicked { get; set; }
+    public event Action? CountdownChanged;
 
     bool countdownActive;
     int secondsLeft;
@@ -25,11 +29,31 @@ public sealed class ToastWindow : CardWindow
     Action<IReadOnlyList<AutoIdleCandidate>>? onCancel;
 
     public bool IsCountdownActive => countdownActive;
+    public int CountdownSecondsLeft => countdownActive ? secondsLeft : 0;
+    public IReadOnlyList<AutoIdleCandidate> CountdownItems => countdownActive ? pending : [];
+
+    public void CancelCountdown() => FinishCountdown(confirmed: false);
+    public void ConfirmCountdownNow() => FinishCountdown(confirmed: true);
 
     public ToastWindow() : base(280, "AgentBar notice")
     {
-        hide = new DispatcherTimer(TimeSpan.FromSeconds(6), DispatcherPriority.Background, (_, _) => { Hide(); }, Dispatcher);
+        hide = new DispatcherTimer(TimeSpan.FromSeconds(6), DispatcherPriority.Background, (_, _) => { hide!.Stop(); Hide(); }, Dispatcher);
+        peekHide = new DispatcherTimer(CountdownPeek, DispatcherPriority.Background, (_, _) =>
+        {
+            peekHide!.Stop();
+            // Hide the toast card so it does not linger on screen; countdown keeps ticking in the background.
+            Hide();
+        }, Dispatcher);
         countdown = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => TickCountdown(), Dispatcher);
+        MouseEnter += (_, _) => { if (countdownActive) peekHide.Stop(); };
+        MouseLeave += (_, _) =>
+        {
+            if (countdownActive && IsVisible)
+            {
+                peekHide.Interval = CountdownLeaveHide;
+                peekHide.Start();
+            }
+        };
         MouseLeftButtonUp += (_, _) =>
         {
             if (countdownActive) return;
@@ -100,7 +124,10 @@ public sealed class ToastWindow : CardWindow
         sp.Children.Add(buttons);
 
         ShowContent(sp, strip, autoHide: false, workArea: workArea);
+        peekHide.Interval = CountdownPeek;
+        peekHide.Start();
         countdown.Start();
+        CountdownChanged?.Invoke();
         return true;
     }
 
@@ -108,7 +135,7 @@ public sealed class ToastWindow : CardWindow
     public void ShowInfo(string title, string body, Rect strip, Rect? workArea = null)
     {
         if (countdownActive) return;
-        Show(title, body, strip, hint: false, workArea: workArea);
+        Show(title, body, strip, hint: false, workArea: workArea, duration: TimeSpan.FromSeconds(3));
     }
 
     void TickCountdown()
@@ -120,13 +147,15 @@ public sealed class ToastWindow : CardWindow
             FinishCountdown(confirmed: true);
             return;
         }
-        if (countdownTitle != null) countdownTitle.Text = CountdownHeader(pending.Count, secondsLeft);
+        if (IsVisible && countdownTitle != null) countdownTitle.Text = CountdownHeader(pending.Count, secondsLeft);
+        CountdownChanged?.Invoke();
     }
 
     void FinishCountdown(bool confirmed)
     {
         if (!countdownActive) return;
         countdown.Stop();
+        peekHide.Stop();
         countdownActive = false;
         Cursor = Cursors.Hand;
         var items = pending;
@@ -136,6 +165,7 @@ public sealed class ToastWindow : CardWindow
         onCancel = null;
         countdownTitle = null;
         Hide();
+        CountdownChanged?.Invoke();
         cb?.Invoke(items);
     }
 
@@ -156,7 +186,7 @@ public sealed class ToastWindow : CardWindow
         return b;
     }
 
-    void Show(string title, string body, Rect strip, bool hint = true, Rect? workArea = null)
+    void Show(string title, string body, Rect strip, bool hint = true, Rect? workArea = null, TimeSpan? duration = null)
     {
         var sp = new StackPanel { Margin = new Thickness(12, 9, 12, 10) };
         sp.Children.Add(Theme.Text(title, 12.5, Theme.Warn, FontWeights.SemiBold));
@@ -164,7 +194,7 @@ public sealed class ToastWindow : CardWindow
             .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 2, 0, 0); }));
         if (hint)
             sp.Children.Add(Theme.Text(L.T("Görmek için tıkla", "Click to review"), 10.5, Theme.Tertiary).With(t => t.Margin = new Thickness(0, 3, 0, 0)));
-        ShowContent(sp, strip, autoHide: true, workArea: workArea);
+        ShowContent(sp, strip, autoHide: true, workArea: workArea, duration: duration);
     }
 
     internal static (double X, double Y) PlaceToast(Rect strip, Rect wa, double cardWidth, double cardHeight)
@@ -185,7 +215,7 @@ public sealed class ToastWindow : CardWindow
         return (x, y);
     }
 
-    void ShowContent(FrameworkElement content, Rect strip, bool autoHide, Rect? workArea = null)
+    void ShowContent(FrameworkElement content, Rect strip, bool autoHide, Rect? workArea = null, TimeSpan? duration = null)
     {
         Paint(content);
         var wa = workArea ?? SystemParameters.WorkArea;
@@ -196,6 +226,11 @@ public sealed class ToastWindow : CardWindow
         Height = h;
         base.Show();
         hide.Stop();
-        if (autoHide) hide.Start();
+        peekHide.Stop();
+        if (autoHide)
+        {
+            hide.Interval = duration ?? TimeSpan.FromSeconds(6);
+            hide.Start();
+        }
     }
 }
