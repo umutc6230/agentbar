@@ -7,7 +7,9 @@ public sealed record SystemMemory(long TotalPhysical, long AvailablePhysical, lo
 {
     public long CommitAvailable => Math.Max(0, CommitLimit - CommitUsed);
 
-    public static SystemMemory Read()
+    public static SystemMemory Read() => PlatformBackend.Current.ReadSystemMemory();
+
+    internal static SystemMemory WindowsRead()
     {
         var m = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
         if (!GlobalMemoryStatusEx(ref m)) throw new InvalidOperationException($"GlobalMemoryStatusEx failed: {Marshal.GetLastWin32Error()}");
@@ -50,6 +52,8 @@ public sealed class CpuSampler(int cores)
                 if (last.TryGetValue(p.Id, out var before)) byProcess[p.Id] = Percent(before, p.CpuTime, elapsed, cores);
             if (snapshot.FirstOrDefault(p => p.Pid == 0) is { } idle && byProcess.TryGetValue(idle.Id, out var idlePct))
                 system = Math.Clamp(100 - idlePct, 0, 100);
+            else if (byProcess.Count > 0)
+                system = Math.Clamp(byProcess.Values.Sum(), 0, 100);
         }
         last = snapshot.ToDictionary(p => p.Id, p => p.CpuTime);
         lastWall = wallTicks;

@@ -146,6 +146,24 @@ Requirements: Windows 10 or 11, x64. Download from [Releases](https://github.com
 2. Put it in `%LOCALAPPDATA%\Programs\AgentBar\` and run it. The exe is not code-signed, so SmartScreen may ask once.
 3. Turn on **Launch at login** in the panel if you want it at every start (per-user `Run` key, no admin rights).
 
+### Linux & macOS
+
+Single-file self-contained binaries (`linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) with a native system tray / menu bar panel (Avalonia UI) and CLI (`--probe`, `--hook`, `--version`, `--help`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/umutc6230/agentbar/main/scripts/install.sh | bash
+```
+
+Or build from source with the .NET 8 SDK:
+
+```bash
+dotnet publish src/AgentBar.Desktop -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o out/linux-x64
+# or -r osx-arm64 / osx-x64 / linux-arm64
+```
+
+- **Linux:** reads `/proc` (processes, memory, TCP/UDP sockets) and sends `SIGTERM` / `SIGKILL` only after explicit confirmation.
+- **macOS:** reads `ps`, `lsof`, `vm_stat`, and `sysctl`, and sends `SIGTERM` / `SIGKILL` only after explicit confirmation.
+
 ## Configuration
 
 Everything lives in **Details** (bottom-left of the panel). Preferences are stored per Windows user.

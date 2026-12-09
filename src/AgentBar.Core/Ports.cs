@@ -34,7 +34,9 @@ public static class Ports
         : AddressClass.Lan;
 
     /// Every TCP and UDP endpoint, IPv4 and IPv6, with its owning PID.
-    public static List<Endpoint> Snapshot()
+    public static List<Endpoint> Snapshot() => PlatformBackend.Current.SnapshotPorts();
+
+    internal static List<Endpoint> WindowsSnapshot()
     {
         var list = new List<Endpoint>(256);
         Read(true, AfInet, list);

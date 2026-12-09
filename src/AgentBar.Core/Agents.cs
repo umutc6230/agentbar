@@ -37,7 +37,7 @@ public static class Agents
 
         // npm (bin\claude.exe), native installer (~\.local\bin) and the copy the Claude desktop app runs.
         new("claude-code", "Claude Code", AgentKind.Agent, ["claude.exe"],
-            PathHas: [@"\@anthropic-ai\claude-code\", @"\.local\bin\claude.exe", @"\appdata\roaming\claude\claude-code\"]),
+            PathHas: [@"\@anthropic-ai\claude-code\", @"\.local\bin\claude", @"\appdata\roaming\claude\claude-code\", @"\application support\claude\claude-code\"]),
         new("claude-code", "Claude Code", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@anthropic-ai\claude-code\cli.js"]),
 
         // desktop app: ChatGPT.exe runs codex.exe app-server and exec-server side by side, one session
@@ -85,7 +85,13 @@ public static class Agents
         Builtin.SelectMany(s => s.Images).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// Worth opening a handle for: only these get a path and command line read.
-    public static bool IsCandidate(ProcInfo p) => Images.Contains(p.Image);
+    public static bool IsCandidate(ProcInfo p) =>
+        Images.Contains(p.Image) || (!p.Image.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && Images.Contains(p.Image + ".exe"));
+
+    static bool MatchesImage(string[] sigImages, string procImage) =>
+        sigImages.Contains(procImage, StringComparer.OrdinalIgnoreCase)
+        || (!procImage.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            && sigImages.Contains(procImage + ".exe", StringComparer.OrdinalIgnoreCase));
 
     public static AgentMatch? Match(ProcInfo p, ProcDetail? d, IReadOnlyList<Signature>? signatures = null)
     {
@@ -93,7 +99,7 @@ public static class Agents
         var cmd = Norm(d?.CommandLine);
         foreach (var s in signatures ?? Builtin)
         {
-            if (!s.Images.Contains(p.Image, StringComparer.OrdinalIgnoreCase)) continue;
+            if (!MatchesImage(s.Images, p.Image)) continue;
             if (s.PathHas is { Length: > 0 } ph && (path == null || !ph.Any(path.Contains))) continue;
             if (s.CmdHas is { Length: > 0 } ch && (cmd == null || !ch.Any(cmd.Contains))) continue;
             if (s.CmdNot is { Length: > 0 } cn && cmd != null && cn.Any(cmd.Contains)) continue;

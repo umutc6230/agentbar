@@ -220,30 +220,6 @@ public static class Theme
     }
 }
 
-/// Turkish when Windows is in Turkish, English otherwise.
-public static class L
-{
-    static bool Tr = UsesTurkish(null, CultureInfo.CurrentUICulture);
-
-    internal static bool UsesTurkish(string? preference, CultureInfo windowsLanguage) => preference switch
-    {
-        "tr" => true,
-        "en" => false,
-        _ => windowsLanguage.TwoLetterISOLanguageName == "tr",
-    };
-
-    internal static void Configure(string? preference) => Tr = UsesTurkish(preference, CultureInfo.CurrentUICulture);
-
-    public static CultureInfo Culture => Tr ? CultureInfo.GetCultureInfo("tr-TR") : CultureInfo.GetCultureInfo("en-US");
-
-    public static string T(string tr, string en) => Tr ? tr : en;
-
-    /// 3.8G, 512M: one decimal under 10 GB, none above.
-    public static string Bytes(long b) => b >= 10L << 30 ? $"{b / (double)(1L << 30):F0}G"
-        : b >= 1L << 30 ? $"{b / (double)(1L << 30):F1}G".Replace(",", ".")
-        : $"{b >> 20}M";
-}
-
 /// Agent marks (24x24 viewBox, single path). Claude, OpenAI and Gemini from simple-icons 15.10.0 (CC0-1.0),
 /// xAI from @lobehub/icons-static-svg 1.70.0 (MIT), via limitbar-win; the AgentBar mark is our own.
 public static class Marks

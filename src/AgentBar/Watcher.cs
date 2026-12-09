@@ -4,63 +4,6 @@ using System.Windows.Threading;
 
 namespace AgentBar;
 
-/// settings.json: what the user changed. Hard guards are not here: they cannot be relaxed.
-/// <param name="CustomAgents">The user's own agents as "image.exe=Name" (matched by file name only).</param>
-/// <param name="Wsl">Look inside running WSL distributions (off by default; starts no distribution).</param>
-/// <param name="KeepAwake">Keep the PC from sleeping while an agent works (off by default).</param>
-public sealed record Settings(List<string> ProtectedImages, bool Notifications, List<string>? CustomAgents = null, bool Wsl = false, bool KeepAwake = false,
-    List<string>? TempFolders = null, bool AllMonitors = false, string? AiModel = null, string? Language = null, string? Appearance = null,
-    bool AutoCloseIdle = false, bool AutoCloseServices = false, int AutoCloseIdleMinutes = 45, int AutoCloseCountdownSeconds = 60, List<string>? AutoCloseExempt = null)
-{
-    static string FilePath => Path.Combine(AppData.Dir, "settings.json");
-
-    public static Settings Load()
-    {
-        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? Default; }
-        catch (Exception) { return Default; }
-    }
-
-    public static readonly Settings Default = new([], true);
-
-    /// Built-in signatures plus the user's own "image.exe=Name" rules (never able to override a built-in).
-    public IReadOnlyList<Signature> Signatures()
-    {
-        var custom = (CustomAgents ?? []).Select(r => r.Split('=', 2, StringSplitOptions.TrimEntries))
-            .Where(p => p.Length == 2 && p[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && p[1].Length > 0)
-            .Select(p => new Signature("custom:" + p[0].ToLowerInvariant(), p[1], AgentKind.Agent, [p[0]]));
-        return [.. Agents.Builtin, .. custom];
-    }
-
-    public void Save() => AppData.WriteAtomic(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-}
-
-/// state.json: peak memory of finished agent sessions (capacity estimate, PRD 7.4) and when each live
-/// session last used CPU, so idle times survive a restart. Keys are agent:pid:creation-time, so a reused PID
-/// never inherits an old entry.
-public sealed record SavedState(List<long> SessionPeaks, Dictionary<string, DateTime>? LastActive = null)
-{
-    const int Keep = 50;
-    static string FilePath => Path.Combine(AppData.Dir, "state.json");
-
-    public static SavedState Load()
-    {
-        try { return JsonSerializer.Deserialize<SavedState>(File.ReadAllText(FilePath)) ?? new([]); }
-        catch (Exception) { return new([]); }
-    }
-
-    public void Add(long peak)
-    {
-        SessionPeaks.Add(peak);
-        if (SessionPeaks.Count > Keep) SessionPeaks.RemoveRange(0, SessionPeaks.Count - Keep);
-        Save();
-    }
-
-    public void Save()
-    {
-        try { AppData.WriteAtomic(FilePath, JsonSerializer.Serialize(this)); } catch (Exception) { }
-    }
-}
-
 /// Scans in the background and hands each result to the UI thread. A failed scan keeps the last good result
 /// and reports why, so the strip can show it is degraded instead of going blank.
 public sealed class Watcher

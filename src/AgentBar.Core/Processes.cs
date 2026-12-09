@@ -33,7 +33,9 @@ public static class Processes
     static int bufferSize = 1 << 20;   // grows to fit, kept for the next call
 
     /// Every process on the system in one call, without opening a single process handle.
-    public static List<ProcInfo> Snapshot()
+    public static List<ProcInfo> Snapshot() => PlatformBackend.Current.SnapshotProcesses();
+
+    internal static List<ProcInfo> WindowsSnapshot()
     {
         if (!Environment.Is64BitProcess) throw new PlatformNotSupportedException("AgentBar needs a 64-bit process.");
         while (true)

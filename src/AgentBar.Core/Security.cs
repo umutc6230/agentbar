@@ -7,14 +7,14 @@ namespace AgentBar;
 /// Rule-based observations inside agent trees (PRD FR-G01). Information only: not a malware verdict.
 public static partial class Security
 {
-    static readonly HashSet<string> Shells = new(StringComparer.OrdinalIgnoreCase) { "powershell.exe", "pwsh.exe" };
+    static readonly HashSet<string> Shells = new(StringComparer.OrdinalIgnoreCase) { "powershell.exe", "pwsh.exe", "pwsh" };
     static readonly ConcurrentDictionary<ProcId, (bool Elevated, bool Encoded)> Cache = new();
 
     ///Elevation and startup command line never change for a given (Pid, CreateTime): inspect once per process lifetime.
     public static (bool Elevated, bool Encoded) Inspect(ProcInfo p) =>
         Cache.GetOrAdd(p.Id, _ =>
         {
-            var elevated = IsElevated(p.Pid);
+            var elevated = PlatformBackend.Current.IsElevated(p.Id);
             var encoded = Shells.Contains(p.Image) && ProcDetails.Read(p.Id)?.CommandLine is { } cmd && EncodedCommand(cmd);
             return (elevated, encoded);
         });
@@ -38,8 +38,11 @@ public static partial class Security
 
     /// True when the process token is elevated. Unknown (no access) counts as not elevated: an elevated process we
     /// cannot open is reported by the access-denied path instead.
-    public static bool IsElevated(int pid)
+    public static bool IsElevated(int pid) => PlatformBackend.Current.IsElevated(new ProcId(pid, 0));
+
+    internal static bool WindowsIsElevated(ProcId id)
     {
+        var pid = id.Pid;
         var h = OpenProcess(0x1000, false, pid);
         if (h == IntPtr.Zero) return false;
         try

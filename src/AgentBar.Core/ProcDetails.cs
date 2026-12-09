@@ -19,7 +19,9 @@ public static class ProcDetails
     const int StatusAccessDenied = unchecked((int)0xC0000022);
 
     /// Null when the process is gone or its PID now belongs to a different process.
-    public static ProcDetail? Read(ProcId id)
+    public static ProcDetail? Read(ProcId id) => PlatformBackend.Current.ReadProcessDetails(id);
+
+    internal static ProcDetail? WindowsRead(ProcId id)
     {
         var h = OpenProcess(ProcessQueryLimitedInformation, false, id.Pid);
         if (h == IntPtr.Zero)
