@@ -14,6 +14,7 @@ public sealed class App : Application
     DispatcherTimer? _timer;
     readonly CpuSampler _cpu = new();
     readonly ResidueTracker _residues = new();
+    int _scanning;   // 1 while a scan runs: a slow scan (macOS lsof) must not overlap the next tick
 
     public override void Initialize()
     {
@@ -23,6 +24,13 @@ public sealed class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            // log and keep the tray running instead of vanishing
+            Log.Error("ui", e.Exception);
+            e.Handled = true;
+        };
+
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -104,12 +112,14 @@ public sealed class App : Application
 
     void TriggerScan()
     {
+        if (Interlocked.Exchange(ref _scanning, 1) == 1) return;
         Task.Run(() =>
         {
             try
             {
                 var settings = Settings.Load();
                 var scan = Scanner.Run(settings.Signatures(), cpu: _cpu);
+                Log.Recovered();
                 var residues = _residues.Update(scan, DateTime.UtcNow, settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase));
                 Dispatcher.UIThread.Post(() =>
                 {
@@ -124,9 +134,14 @@ public sealed class App : Application
                     }
                 });
             }
-            catch
+            catch (Exception e)
             {
-                // Keep UI alive even if a transient scan error occurs.
+                // keep the UI alive on a transient scan error, but leave a trace
+                Log.ErrorOnce("scan", e);
+            }
+            finally
+            {
+                Volatile.Write(ref _scanning, 0);
             }
         });
     }

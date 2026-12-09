@@ -31,8 +31,20 @@ public sealed record Settings(List<string> ProtectedImages, bool Notifications, 
 
     public static Settings Load()
     {
+        if (!File.Exists(FilePath)) return Default;
         try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? Default; }
-        catch (Exception) { return Default; }
+        catch (JsonException e)
+        {
+            // keep the broken file: the next save would otherwise replace the user's lists with the defaults unseen
+            try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch (Exception) { }
+            Log.ErrorOnce("settings", e);
+            return Default;
+        }
+        catch (Exception e)
+        {
+            Log.ErrorOnce("settings", e);
+            return Default;
+        }
     }
 
     public static readonly Settings Default = new([], true);
