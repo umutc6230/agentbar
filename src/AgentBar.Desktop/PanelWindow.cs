@@ -125,7 +125,7 @@ public sealed class PanelWindow : Window
             Foreground = Brushes.White,
             TextWrapping = TextWrapping.Wrap,
         };
-        _confirmGentleBtn = SmallButton(L.T("Kapat", "Close"), () => ExecutePendingClose(force: false));
+        _confirmGentleBtn = SmallButton(L.T("Evet, kapat", "Yes, close"), () => ExecutePendingClose(force: false));
         _confirmForceBtn = SmallButton(L.T("Zorla kapat", "Force close"), () => ExecutePendingClose(force: true));
         _confirmCancelBtn = SmallButton(L.T("İptal", "Cancel"), HideConfirm);
 
