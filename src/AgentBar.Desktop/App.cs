@@ -38,6 +38,7 @@ public sealed class App : Application
             panel = new PanelWindow(w)
             {
                 Relayout = PlacePanel,
+                JumpToSession = item => JumpToAttention(item),
                 ActiveCountdown = () => toast.IsCountdownActive
                     ? (toast.CountdownItems.Count, toast.CountdownSecondsLeft,
                         string.Join(", ", toast.CountdownItems.Take(2).Select(i => i.Session.Name)),
@@ -88,11 +89,50 @@ public sealed class App : Application
         if (tray == null || watcher == null) return;
         var open = new NativeMenuItem(L.T("Paneli aç / gizle", "Show / hide panel"));
         open.Click += (_, _) => TogglePanel();
+        var jump = new NativeMenuItem(L.T("Bekleyen ajana atla", "Jump to waiting agent"));
+        jump.Click += (_, _) => JumpToAttention();
         var scan = new NativeMenuItem(L.T("Şimdi tara", "Scan now"));
         scan.Click += (_, _) => watcher.ScanNow();
         var quit = new NativeMenuItem(L.T("Çık", "Quit"));
         quit.Click += (_, _) => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
-        tray.Menu = [open, scan, new NativeMenuItemSeparator(), quit];
+        tray.Menu = [open, jump, scan, new NativeMenuItemSeparator(), quit];
+    }
+
+    void JumpToAttention(AttentionItem? specific = null)
+    {
+        if (watcher == null || panel == null) return;
+        var scan = watcher.Last;
+        AttentionItem? target;
+        if (specific != null)
+        {
+            watcher.Attention.MarkSeen(specific);
+            target = specific;
+        }
+        else
+        {
+            target = watcher.Attention.Next(watcher.AttentionItems);
+        }
+
+        if (target == null || scan == null)
+        {
+            TogglePanel();
+            return;
+        }
+
+        if (target.Session.Processes.Count > 0 && Native.FocusLauncher(scan, target.Session.Processes[0].Id))
+        {
+            HidePanel();
+            var title = target.Kind == AttentionKind.Waiting
+                ? L.T("⏳ Öne getirildi", "⏳ Focused")
+                : L.T("✓ Öne getirildi", "✓ Focused");
+            var label = target.Session.Name + (target.Project is { } proj ? " · " + proj : "");
+            toast.ShowInfo(title, label, TrayRect(), WorkArea());
+        }
+        else
+        {
+            ShowPanel();
+            panel.Flyout.Open(FlyoutWindow.Page.Agent, target.Session.Agent);
+        }
     }
 
     void UpdateTray()
@@ -176,7 +216,7 @@ public sealed class App : Application
         if (!watcher.Settings.Notifications || panel.IsVisible || toast.IsCountdownActive) return;
         var waiting = scan.Sessions.Where(s => watcher.HookFor(s)?.InputRequired == true)
             .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
-        if (!toast.OfferWaiting(waiting, TrayRect(), wa)) toast.Offer(watcher.Residues, TrayRect(), wa);
+        if (!toast.OfferWaiting(waiting, TrayRect(), wa, onClick: () => JumpToAttention())) toast.Offer(watcher.Residues, TrayRect(), wa);
     }
 
     /// The same background run as the Windows strip: gentle close only, audited, results in the panel banner.

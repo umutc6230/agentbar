@@ -13,6 +13,9 @@ public sealed record HookState(string Event, string? Cwd, DateTime AtUtc)
     /// Codex "PermissionRequest". Cleared by the next prompt, turn end, or the session using CPU again.
     public bool InputRequired => Event is "Notification" or "PermissionRequest";
 
+    /// The agent finished its turn (Claude Code / Codex "Stop", Gemini CLI "AfterAgent").
+    public bool Finished => Event is "Stop" or "AfterAgent";
+
     public string? Project => Cwd is { Length: > 0 } c ? Path.GetFileName(c.TrimEnd('\\', '/')) : null;
 }
 

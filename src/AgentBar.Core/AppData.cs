@@ -26,7 +26,8 @@ public static class AppData
 /// <param name="KeepAwake">Keep the PC from sleeping while an agent works (off by default).</param>
 public sealed record Settings(List<string> ProtectedImages, bool Notifications, List<string>? CustomAgents = null, bool Wsl = false, bool KeepAwake = false,
     List<string>? TempFolders = null, bool AllMonitors = false, string? AiModel = null, string? Language = null, string? Appearance = null,
-    bool AutoCloseIdle = false, bool AutoCloseServices = false, int AutoCloseIdleMinutes = 45, int AutoCloseCountdownSeconds = 60, List<string>? AutoCloseExempt = null)
+    bool AutoCloseIdle = false, bool AutoCloseServices = false, int AutoCloseIdleMinutes = 45, int AutoCloseCountdownSeconds = 60, List<string>? AutoCloseExempt = null,
+    bool GlobalHotkey = true)
 {
     static string FilePath => Path.Combine(AppData.Dir, "settings.json");
 

@@ -19,6 +19,7 @@ public sealed class ToastWindow : CardWindow
     readonly HashSet<ProcId> told = [];
     DateTime last = DateTime.MinValue;
     public Action? Clicked { get; set; }
+    Action? clickOverride;
     public event Action? CountdownChanged;
 
     bool countdownActive;
@@ -57,8 +58,9 @@ public sealed class ToastWindow : CardWindow
         MouseLeftButtonUp += (_, _) =>
         {
             if (countdownActive) return;
+            var cb = clickOverride ?? Clicked;
             Hide();
-            Clicked?.Invoke();
+            cb?.Invoke();
         };
         Cursor = Cursors.Hand;
     }
@@ -66,12 +68,14 @@ public sealed class ToastWindow : CardWindow
     readonly HashSet<string> toldWaiting = [];
 
     /// A Claude Code session started waiting for the user (hook): once per prompt, no cooldown.
-    public bool OfferWaiting(IReadOnlyList<(string Id, string Label)> waiting, Rect strip, Rect? workArea = null)
+    public bool OfferWaiting(IReadOnlyList<(string Id, string Label)> waiting, Rect strip, Rect? workArea = null, Action? onClick = null)
     {
         if (countdownActive) return false;
         var fresh = waiting.Where(w => toldWaiting.Add(w.Id)).ToList();
         if (fresh.Count == 0) return false;
-        Show(L.T("Onay bekliyor", "Waiting for you"), string.Join(", ", fresh.Select(f => f.Label)), strip, workArea: workArea);
+        clickOverride = onClick;
+        Show(L.T("Onay bekliyor", "Waiting for you"), string.Join(", ", fresh.Select(f => f.Label)), strip, workArea: workArea,
+            hintText: onClick != null ? L.T("Öne getirmek için tıkla (Ctrl+Alt+A)", "Click to focus (Ctrl+Alt+A)") : null);
         return true;
     }
 
@@ -84,6 +88,7 @@ public sealed class ToastWindow : CardWindow
         told.UnionWith(fresh.Select(c => c.Proc.Id));
         if (DateTime.UtcNow - last < Cooldown) return false;
         last = DateTime.UtcNow;
+        clickOverride = null;
         Show(L.T($"{fresh.Count} yeni kalıntı adayı", $"{fresh.Count} new leftover candidates"),
             string.Join(", ", fresh.Take(3).Select(c => $"{c.Proc.Image} ({c.SessionName})")), strip, workArea: workArea);
         return true;
@@ -135,6 +140,7 @@ public sealed class ToastWindow : CardWindow
     public void ShowInfo(string title, string body, Rect strip, Rect? workArea = null)
     {
         if (countdownActive) return;
+        clickOverride = null;
         Show(title, body, strip, hint: false, workArea: workArea, duration: TimeSpan.FromSeconds(3));
     }
 
@@ -186,14 +192,14 @@ public sealed class ToastWindow : CardWindow
         return b;
     }
 
-    void Show(string title, string body, Rect strip, bool hint = true, Rect? workArea = null, TimeSpan? duration = null)
+    void Show(string title, string body, Rect strip, bool hint = true, Rect? workArea = null, TimeSpan? duration = null, string? hintText = null)
     {
         var sp = new StackPanel { Margin = new Thickness(12, 9, 12, 10) };
         sp.Children.Add(Theme.Text(title, 12.5, Theme.Warn, FontWeights.SemiBold));
         sp.Children.Add(Theme.Text(body, 11, Theme.Secondary)
             .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 2, 0, 0); }));
         if (hint)
-            sp.Children.Add(Theme.Text(L.T("Görmek için tıkla", "Click to review"), 10.5, Theme.Tertiary).With(t => t.Margin = new Thickness(0, 3, 0, 0)));
+            sp.Children.Add(Theme.Text(hintText ?? L.T("Görmek için tıkla", "Click to review"), 10.5, Theme.Tertiary).With(t => t.Margin = new Thickness(0, 3, 0, 0)));
         ShowContent(sp, strip, autoHide: true, workArea: workArea, duration: duration);
     }
 

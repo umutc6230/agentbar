@@ -75,13 +75,15 @@ public static class PanelRows
 
     /// Risk tags for one live session, worst first, so the user can judge before closing it.
     public static List<(string Text, Severity Sev)> Tags(SessionView s, TimeSpan? idle, HookState? hook = null, int sameProject = 0,
-        (double Util, long Vram)? gpu = null)
+        (double Util, long Vram)? gpu = null, MemoryTrend? trend = null)
     {
         var tags = new List<(string, Severity)>();
         var state = State(s, idle, hook);
         tags.Add(StateChip(s, idle, hook));
         if (state is SessionState.Working or SessionState.Waiting) tags.Add((L.T("Kaydedilmemiş iş olabilir", "May have unsaved work"), Severity.Danger));
         if (sameProject > 1) tags.Add((L.T($"Aynı projede {sameProject} oturum", $"{sameProject} sessions in one project"), Severity.Warn));
+        if (trend is { Growing: true })
+            tags.Add(($"↗ +{L.Bytes(trend.DeltaBytes)} / {Age(trend.Window)}", Severity.Warn));
         if (s.Ports.Any(p => p.Class != AddressClass.Loopback)) tags.Add((L.T("Ağa açık port", "Port open to the network"), Severity.Warn));
         if (s.Processes.Any(p => p.Shared)) tags.Add((L.T("Paylaşılan süreç", "Shared process"), Severity.Warn));
         if (s.Processes.Any(p => p.Elevated)) tags.Add((L.T("Yönetici yetkili süreç", "Process running as administrator"), Severity.Warn));
