@@ -164,3 +164,15 @@ public sealed class UidTests
         Assert.Null(LinuxPlatformBackend.ParseRealUid("Name:\tx\n"));
     }
 }
+
+public sealed class SettingsParseTests
+{
+    [Fact]
+    public void MissingListBecomesEmpty()
+    {
+        var s = Settings.Parse("""{"Appearance":"light"}""");
+        Assert.Empty(s.ProtectedImages);
+        Assert.Equal("light", s.Appearance);
+        Assert.Same(Settings.Default, Settings.Parse("null"));
+    }
+}
