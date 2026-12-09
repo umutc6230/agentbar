@@ -89,15 +89,17 @@ public static class Scanner
         }
         var snap = Processes.Snapshot();
         Security.Prune(snap);
+        PruneDetails(snap);
         var load = cpu.Sample(snap, DateTime.UtcNow.Ticks);
         var tree = new ProcTree(snap);
 
         var matches = new Dictionary<ProcId, AgentMatch>();
         var paths = new Dictionary<ProcId, string?>();
         var images = (signatures ?? Agents.Builtin).SelectMany(s => s.Images).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in snap.Where(p => images.Contains(p.Image)))
+        // Linux / macOS images have no extension ("node"), the signatures do ("node.exe")
+        foreach (var p in snap.Where(p => images.Contains(p.Image) || (!p.Image.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && images.Contains(p.Image + ".exe"))))
         {
-            var d = ProcDetails.Read(p.Id);
+            var d = Detail(p.Id);
             if (Agents.Match(p, d, signatures) is not { } m) continue;
             matches[p.Id] = m;
             paths[p.Id] = d?.Path;
@@ -181,5 +183,26 @@ public static class Scanner
     }
 
     static string? Home(string? path, string home) =>
-        path != null && path.StartsWith(home + "\\", StringComparison.OrdinalIgnoreCase) ? "~" + path[home.Length..] : path;
+        path != null && home.Length > 0 && (path.StartsWith(home + "\\", StringComparison.OrdinalIgnoreCase) || path.StartsWith(home + "/", StringComparison.Ordinal))
+            ? "~" + path[home.Length..] : path;
+
+    // Path and command line of candidate processes, read once per process lifetime instead of on every scan.
+    // shortcut: a process that rewrites its own command line later keeps its first one here; fine for matching.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<ProcId, ProcDetail> details = new();
+
+    static ProcDetail? Detail(ProcId id)
+    {
+        if (details.TryGetValue(id, out var d)) return d;
+        d = ProcDetails.Read(id);
+        if (d is { AccessDenied: false }) details[id] = d;   // denied may be transient: ask again next time
+        return d;
+    }
+
+    static void PruneDetails(IReadOnlyList<ProcInfo> alive)
+    {
+        if (details.IsEmpty) return;
+        var live = alive.Select(p => p.Id).ToHashSet();
+        foreach (var id in details.Keys)
+            if (!live.Contains(id)) details.TryRemove(id, out _);
+    }
 }

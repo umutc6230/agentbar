@@ -10,6 +10,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        Log.CatchUnhandled();
         var settings = Settings.Load();
         L.Configure(settings.Language);
 
@@ -31,6 +32,15 @@ public static class Program
 
                 case "--hook":
                     Hooks.Receive(Console.In);
+                    return 0;
+
+                case "--install-hook" or "--uninstall-hook":
+                    // every agent with a hook format we know; each settings file is backed up first
+                    // agents whose config folder exists (Claude Code always), so no folder is made for a tool that is not used
+                    foreach (var t in HookInstaller.Targets.Where(t => t.Id == "claude" || Directory.Exists(Path.GetDirectoryName(t.Path))))
+                        Console.WriteLine(args[0] == "--install-hook"
+                            ? HookInstaller.Install(t, Environment.ProcessPath ?? "agentbar")
+                            : HookInstaller.Uninstall(t));
                     return 0;
             }
         }
@@ -63,7 +73,9 @@ public static class Program
             Usage:
               agentbar              Start the menu bar / system tray monitor
               agentbar --probe      Scan once and print redacted JSON to stdout
-              agentbar --hook <ev>  Record a Claude/Gemini/Codex hook event
+              agentbar --hook       Hook receiver for Claude Code, Gemini CLI and Codex (hook JSON on stdin)
+              agentbar --install-hook / --uninstall-hook
+                                    Add or remove those hooks (settings files are backed up first)
               agentbar --version    Print version information
               agentbar --help       Show this help message
 

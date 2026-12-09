@@ -12,8 +12,13 @@ public interface IPlatformBackend
     List<Endpoint> SnapshotPorts();
     SystemMemory ReadSystemMemory();
     bool IsElevated(ProcId id);
-    bool RequestGentleClose(ProcId id);
+    /// Asks the target to exit on its own (window close, Ctrl+C or SIGTERM). <paramref name="tree"/> is everything the
+    /// plan may touch; <paramref name="helperExe"/> is our own exe for the Windows Ctrl+C helper.
+    bool RequestGentleClose(ProcId target, IReadOnlyList<ProcId> tree, string? helperExe = null);
+    /// Ends the process at once, but only if it is still the same process (creation time).
     bool ForceTerminate(ProcId id);
+    /// Runs as another OS user (Unix: a different real uid). Windows uses the session id instead.
+    bool OwnedByOtherUser(ProcId id);
     bool IsProtectedSystemImage(string image);
 }
 

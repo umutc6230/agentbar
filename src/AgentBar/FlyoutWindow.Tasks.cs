@@ -284,7 +284,7 @@ public sealed partial class FlyoutWindow
                 if (!PanelRows.BulkIdle(fresh, watcher.IdleFor, watcher.HookFor).Any(x => x.Key == s.Key)) { skipped++; why.Add(L.T("yeniden çalışıyor", "working again")); continue; }
                 var p = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle)", s.Key, fresh, DateTime.UtcNow, protect);
                 if (p.Blocked != null) { skipped++; why.Add(p.Blocked); continue; }
-                var (r, _) = Actions.Execute(p, false, watcher.ScanBlocking, userProtected: protect);
+                var (r, _) = Actions.Execute(p, false, () => fresh, userProtected: protect);   // fresh is a moment old: one scan less per item
                 if (r == ActionResult.NeedsForce)
                     (r, _) = Actions.Execute(p with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking, userProtected: protect);
                 if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++; else { failed++; why.Add(r.ToString()); }

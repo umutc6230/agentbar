@@ -27,8 +27,9 @@ public static class Program
           AgentBar.exe --probe-wsl list agents inside running WSL distributions (read-only)
           AgentBar.exe --install-hook / --uninstall-hook   add or remove the Claude Code hook (Gemini CLI and Codex hooks are managed in Details > Hooks; settings files are backed up)
           AgentBar.exe --hook      agent hook receiver (Claude Code, Gemini CLI, Codex; reads the hook JSON on stdin)
-          AgentBar.exe --clean-temp  move those folders to the Recycle Bin (re-checked, audited)
           AgentBar.exe --scan-temp list old temporary folders the cleanup would offer (moves nothing)
+          AgentBar.exe --clean-temp  move those folders to the Recycle Bin (re-checked, audited; a folder the
+                                   Recycle Bin could not keep is skipped, never deleted for good)
           AgentBar.exe --ai-models fetch and list free OpenRouter models
           AgentBar.exe --ai-test <model>  run a short live test call against OpenRouter
           AgentBar.exe --version
@@ -42,6 +43,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        Log.CatchUnhandled();
         if (args.Length > 0 && args[0] == "--ctrl-c") return Actions.CtrlCHelper(args);
         if (args.Length > 0 && args[0] == "--hook") return Hooks.Receive(Console.In);
         if (args.Contains("--install-hook") || args.Contains("--uninstall-hook"))
@@ -118,7 +120,14 @@ public static class Program
         L.Configure(settings.Language);
         Theme.Reload(settings.Appearance);
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
-        var watcher = new Watcher();
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            // log it and keep the strip on the taskbar instead of vanishing without a trace
+            Log.Error("ui", e.Exception);
+            e.Handled = true;
+        };
+        var ui = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        var watcher = new Watcher(a => ui.InvokeAsync(a).Task, a => ui.BeginInvoke(a)) { ReloadTheme = Theme.Reload };
         new StripWindow(watcher).Show();
         Screens.Watch(watcher);
         watcher.Start();

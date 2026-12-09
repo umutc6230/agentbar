@@ -61,7 +61,7 @@ jobs:
             Copy-Item "out/$rid/agentbar" "dist/agentbar-$rid"
           }
 
-          Get-ChildItem dist/* | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content dist/SHA256SUMS.txt
+          $sums = Get-ChildItem dist/* | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(), $_.Name }; [System.IO.File]::WriteAllText("dist/SHA256SUMS.txt", ($sums -join "`n") + "`n")
       - name: Release
         shell: pwsh
         env:

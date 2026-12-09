@@ -8,7 +8,8 @@ namespace AgentBar;
 /// macOS: ~/Library/Application Support/AgentBar
 public static class AppData
 {
-    public static string Dir => PlatformBackend.Current.DataDirectory;
+    /// AGENTBAR_DATA_DIR overrides it: a separate settings/audit folder for trying a build next to the real one.
+    public static string Dir => Environment.GetEnvironmentVariable("AGENTBAR_DATA_DIR") is { Length: > 0 } d ? d : PlatformBackend.Current.DataDirectory;
 
     public static void WriteAtomic(string path, string text)
     {
@@ -31,11 +32,28 @@ public sealed record Settings(List<string> ProtectedImages, bool Notifications, 
 
     public static Settings Load()
     {
-        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? Default; }
-        catch (Exception) { return Default; }
+        if (!File.Exists(FilePath)) return Default;
+        try { return Parse(File.ReadAllText(FilePath)); }
+        catch (JsonException e)
+        {
+            // keep the broken file: the next save would otherwise replace the user's lists with the defaults unseen
+            try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch (Exception) { }
+            Log.ErrorOnce("settings", e);
+            return Default;
+        }
+        catch (Exception e)
+        {
+            Log.ErrorOnce("settings", e);
+            return Default;
+        }
     }
 
     public static readonly Settings Default = new([], true);
+
+    /// A hand-written file may leave out the list: a null list would break every scan.
+    internal static Settings Parse(string json) => JsonSerializer.Deserialize<Settings>(json) is { } s
+        ? s.ProtectedImages == null ? s with { ProtectedImages = [] } : s
+        : Default;
 
     /// Built-in signatures plus the user's own "image=Name" rules (never able to override a built-in).
     public IReadOnlyList<Signature> Signatures()

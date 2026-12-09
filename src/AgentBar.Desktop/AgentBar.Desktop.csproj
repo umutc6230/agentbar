@@ -21,6 +21,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AvaloniaResource Include="../../assets/AgentBar.ico" Link="Assets/AgentBar.ico" />
+    <InternalsVisibleTo Include="AgentBar.Core.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\AgentBar.Core\AgentBar.Core.csproj" />
   </ItemGroup>
 

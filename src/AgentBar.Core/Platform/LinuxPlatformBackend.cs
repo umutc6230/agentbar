@@ -147,10 +147,29 @@ public sealed class LinuxPlatformBackend : IPlatformBackend
         }
     }
 
-    public bool RequestGentleClose(ProcId id)
+    /// SIGTERM to the target only: a well-behaved CLI stops its own children.
+    public bool RequestGentleClose(ProcId target, IReadOnlyList<ProcId> tree, string? helperExe = null)
     {
-        if (ReadProcessDetails(id) == null) return false;
-        return kill(id.Pid, SigTerm) == 0;
+        if (ReadProcessDetails(target) == null) return false;
+        return kill(target.Pid, SigTerm) == 0;
+    }
+
+    public bool OwnedByOtherUser(ProcId id)
+    {
+        try { return ParseRealUid(File.ReadAllText($"/proc/{id.Pid}/status")) is { } uid && uid != getuid(); }
+        catch { return false; }   // gone or unreadable: kill() reports EPERM for another user's process anyway
+    }
+
+    /// The real uid from /proc/<pid>/status ("Uid:" then real, effective, saved and fs uids).
+    internal static uint? ParseRealUid(string statusText)
+    {
+        foreach (var line in statusText.Split('\n'))
+        {
+            if (!line.StartsWith("Uid:", StringComparison.Ordinal)) continue;
+            var parts = line[4..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length > 0 && uint.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var uid) ? uid : null;
+        }
+        return null;
     }
 
     public bool ForceTerminate(ProcId id)
@@ -393,4 +412,7 @@ public sealed class LinuxPlatformBackend : IPlatformBackend
 
     [DllImport("libc", SetLastError = true)]
     static extern int kill(int pid, int sig);
+
+    [DllImport("libc", SetLastError = true)]
+    static extern uint getuid();
 }

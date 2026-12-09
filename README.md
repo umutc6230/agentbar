@@ -161,8 +161,31 @@ dotnet publish src/AgentBar.Desktop -c Release -r linux-x64 --self-contained tru
 # or -r osx-arm64 / osx-x64 / linux-arm64
 ```
 
-- **Linux:** reads `/proc` (processes, memory, TCP/UDP sockets) and sends `SIGTERM` / `SIGKILL` only after explicit confirmation.
-- **macOS:** reads `ps`, `lsof`, `vm_stat`, and `sysctl`, and sends `SIGTERM` / `SIGKILL` only after explicit confirmation.
+- **Linux:** reads `/proc` (processes, memory, TCP/UDP sockets).
+- **macOS:** reads `ps`, `lsof`, `vm_stat`, and `sysctl`.
+- Closing works as on Windows: a plan with the whole process tree, the same hard guards (plus other users' processes
+  and terminal hosts such as tmux), an audit entry before acting, `SIGTERM` first and `SIGKILL` only after a second
+  confirmation.
+- `agentbar --install-hook` / `--uninstall-hook` add or remove the Claude Code, Gemini CLI and Codex hooks.
+- The install script checks the download against `SHA256SUMS.txt` before installing it.
+- The panel and its side cards are the Windows ones, drawn the same way: same rows, pages, colours and light/dark
+  themes. The tray (menu bar) icon opens it in the corner next to the bar; GNOME needs the AppIndicator extension
+  for the icon, so AgentBar also shows the panel once at start.
+
+| Feature | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Panel, side cards, close plans, audit, hooks, idle auto-close | yes | yes | yes |
+| Taskbar strip | yes | tray icon instead | menu bar icon instead |
+| Launch at login | `Run` key | `~/.config/autostart` | `~/Library/LaunchAgents` |
+| Show (bring the session's window to front) | yes | X11 with `wmctrl` | yes (System Events) |
+| Stay awake while an agent works | power request | `systemd-inhibit` | `caffeinate` |
+| Temporary file cleanup | Recycle Bin | shown, explains it is not built yet | shown, explains it is not built yet |
+| AI key storage | DPAPI | `OPENROUTER_API_KEY` only | `OPENROUTER_API_KEY` only |
+| WSL agents, GPU column | yes | no | no |
+
+Linux and macOS builds are not yet tried on real machines; the panel was checked on Windows (same Avalonia code).
+`AGENTBAR_DATA_DIR` points settings and the audit log at another folder, handy for trying a build next to the
+installed one.
 
 ## Configuration
 
@@ -274,7 +297,8 @@ agentbar/
 - **What the AI sees.** The agent name, state, process names, port numbers and tags. Never command lines, paths or
   project names.
 - **What is stored** in `%LOCALAPPDATA%\agentbar`: `settings.json`, `state.json` (session memory peaks, idle
-  times), the audit log, and with hooks one small file per session (event name, working folder, time).
+  times), the audit log, an error log (`logs\agentbar.log`, about 1 MB, errors only), and with hooks one small file
+  per session (event name, working folder, time).
 
 ## Uninstall
 

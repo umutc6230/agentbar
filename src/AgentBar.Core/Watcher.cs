@@ -1,6 +1,5 @@
 using System.IO;
 using System.Text.Json;
-using System.Windows.Threading;
 
 namespace AgentBar;
 
@@ -10,17 +9,22 @@ public sealed class Watcher
 {
     const double ActiveCpu = 0.5;
 
-    readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
+    // the UI thread of whichever front end runs (WPF on Windows, Avalonia elsewhere)
+    readonly Func<Action, Task> ui;
     readonly CpuSampler cpu = new();
     readonly CancellationTokenSource stop = new();
     readonly ResidueTracker residues = new();
     public CloseTracker Closer { get; }
 
-    public Watcher()
+    public Watcher(Func<Action, Task> invokeOnUi, Action<Action> postToUi)
     {
-        Closer = new CloseTracker(action => _ = ui.BeginInvoke(action));
+        ui = invokeOnUi;
+        Closer = new CloseTracker(postToUi);
+        peaks = [.. state.SessionPeaks];
     }
     SavedState state = SavedState.Load();
+    // a copy for the scan thread: state.SessionPeaks itself changes on the UI thread
+    volatile IReadOnlyList<long> peaks = [];
     DateTime lastSave = DateTime.MinValue;
     // LastActive: when CPU/service use was last seen; null = not seen active since AgentBar started watching it
     readonly Dictionary<string, (DateTime FirstSeen, DateTime? LastActive, long Peak, AgentKind Kind)> activity = [];
@@ -65,12 +69,14 @@ public sealed class Watcher
 
     /// Raised on the UI thread after every scan.
     public event Action? Changed;
-    internal event Action? AppearanceChanged;
+    public event Action? AppearanceChanged;
+    /// Set by the front end: re-reads its theme colours for the appearance setting.
+    public Action<string?>? ReloadTheme { get; set; }
 
-    internal void ApplyAppearance()
+    public void ApplyAppearance()
     {
         L.Configure(Settings.Language);
-        Theme.Reload(Settings.Appearance);
+        ReloadTheme?.Invoke(Settings.Appearance);
         AppearanceChanged?.Invoke();
     }
 
@@ -96,7 +102,7 @@ public sealed class Watcher
     }
 
     /// A fresh scan on the calling thread, for re-checking right before an action.
-    public ScanResult ScanBlocking() => Scanner.Run(Settings.Signatures(), cpu: new CpuSampler(), sessionPeaks: state.SessionPeaks);
+    public ScanResult ScanBlocking() => Scanner.Run(Settings.Signatures(), cpu: new CpuSampler(), sessionPeaks: peaks);
 
     /// How long the session has used under 0.5 % CPU; null until it has been watched for a while.
     public TimeSpan? IdleFor(string key) =>
@@ -118,7 +124,7 @@ public sealed class Watcher
             string? error = null;
             try
             {
-                result = Scanner.Run(Settings.Signatures(), cpu: cpu, sessionPeaks: state.SessionPeaks);
+                result = Scanner.Run(Settings.Signatures(), cpu: cpu, sessionPeaks: peaks);
                 found = residues.Update(result, DateTime.UtcNow, Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase));
                 hooks = Hooks.Read(result.All);
                 gpuNow = gpu.Sample();
@@ -132,8 +138,10 @@ public sealed class Watcher
             catch (Exception e)
             {
                 error = e.Message;
+                Log.ErrorOnce("scan", e);
             }
-            await ui.InvokeAsync(() =>
+            if (error == null) Log.Recovered();
+            await ui(() =>
             {
                 if (result != null)
                 {
@@ -177,7 +185,10 @@ public sealed class Watcher
         {
             // only agent sessions watched for a while say something about a typical session
             if (activity[gone].Kind == AgentKind.Agent && now - activity[gone].FirstSeen > TimeSpan.FromMinutes(2))
+            {
                 state.Add(activity[gone].Peak);
+                peaks = [.. state.SessionPeaks];
+            }
             activity.Remove(gone);
         }
         if (now - lastSave > TimeSpan.FromMinutes(1))

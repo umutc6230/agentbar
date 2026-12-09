@@ -18,7 +18,7 @@ public static class Guard
         "Docker Desktop.exe", "com.docker.backend.exe", "docker", "ssh-agent.exe", "ssh-agent",
     };
 
-    /// Never a target: OS and shell processes, shared tools, ourselves, other users' sessions.
+    /// Never a target: OS and shell processes, shared tools, ourselves, other users' sessions (Unix: other uids).
     public static bool AlwaysProtected(ProcInfo p, ISet<string>? userProtected = null, bool serviceChosen = false)
     {
         if (p.Pid <= 0 || p.Pid == Environment.ProcessId) return true;
@@ -28,13 +28,30 @@ public static class Guard
         }
         else
         {
-            if (p.Pid == 1) return true;
+            if (p.Pid == 1 || UnixTerminals.Contains(p.Image) || OtherUser(p.Id)) return true;
         }
 
         return System_.Contains(p.Image)
             || PlatformBackend.Current.IsProtectedSystemImage(p.Image)
             || (!serviceChosen && SharedTools.Contains(p.Image))
             || userProtected?.Contains(p.Image) == true;
+    }
+
+    /// Terminal hosts and multiplexers on Linux / macOS: closing one closes every shell inside it (like conhost on Windows).
+    static readonly HashSet<string> UnixTerminals = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "tmux", "tmux: server", "screen", "SCREEN", "zellij", "gnome-terminal-server", "konsole", "xterm", "alacritty",
+        "kitty", "wezterm-gui", "foot", "tilix", "terminator", "xfce4-terminal", "ghostty", "Terminal", "iTerm2", "Warp",
+        "sshd-session",
+    };
+
+    // the owner of a process never changes for its lifetime; bounded by clearing, not by age
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<ProcId, bool> otherUser = new();
+
+    static bool OtherUser(ProcId id)
+    {
+        if (otherUser.Count > 4096) otherUser.Clear();
+        return otherUser.GetOrAdd(id, i => PlatformBackend.Current.OwnedByOtherUser(i));
     }
 
     static readonly int OwnSession = System.Diagnostics.Process.GetCurrentProcess().SessionId;

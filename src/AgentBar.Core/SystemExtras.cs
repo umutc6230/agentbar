@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace AgentBar;
 
 /// Keeps the PC awake while an agent works (opt-in): one Windows power request, set while any session is
-/// working and cleared as soon as none is or AgentBar exits. Never keeps the display on.
+/// working and cleared as soon as none is or AgentBar exits. Never keeps the display on. Linux holds a
+/// systemd-inhibit and macOS a caffeinate child for the same time.
 public sealed class KeepAwake : IDisposable
 {
     IntPtr request = IntPtr.Zero;
@@ -11,9 +13,12 @@ public sealed class KeepAwake : IDisposable
 
     public bool Held => held;
 
+    Process? child;
+
     public void Set(bool wanted)
     {
         if (wanted == held) return;
+        if (!OperatingSystem.IsWindows()) { held = wanted ? StartChild() : StopChild(); return; }
         if (request == IntPtr.Zero)
         {
             var ctx = new ReasonContext { Version = 0, Flags = 1 /* POWER_REQUEST_CONTEXT_SIMPLE_STRING */, Reason = "AgentBar: an AI agent is working" };
@@ -22,6 +27,29 @@ public sealed class KeepAwake : IDisposable
         }
         // PowerRequestSystemRequired = 1
         held = wanted ? PowerSetRequest(request, 1) : !PowerClearRequest(request, 1) && held;
+    }
+
+    bool StartChild()
+    {
+        try
+        {
+            var psi = OperatingSystem.IsMacOS()
+                ? new ProcessStartInfo("caffeinate", "-i")
+                : new ProcessStartInfo("systemd-inhibit", "--what=sleep:idle --who=AgentBar --why=\"An AI agent is working\" --mode=block sleep infinity");
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            child = Process.Start(psi);
+            return child != null;
+        }
+        catch (Exception) { return false; }   // no systemd / caffeinate: stay as before, never fail the scan
+    }
+
+    bool StopChild()
+    {
+        try { child?.Kill(true); } catch (Exception) { }
+        child?.Dispose();
+        child = null;
+        return false;
     }
 
     public void Dispose()
@@ -53,7 +81,7 @@ public sealed class Gpu : IDisposable
 
     public Gpu()
     {
-        ok = PdhOpenQuery(null, IntPtr.Zero, out query) == 0
+        ok = OperatingSystem.IsWindows() && PdhOpenQuery(null, IntPtr.Zero, out query) == 0
             && PdhAddEnglishCounter(query, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out engine) == 0
             && PdhAddEnglishCounter(query, @"\GPU Process Memory(*)\Dedicated Usage", IntPtr.Zero, out memory) == 0;
     }

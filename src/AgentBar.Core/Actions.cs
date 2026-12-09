@@ -48,14 +48,13 @@ public static class Actions
 
         if (!force)
         {
-            if (!Native.CloseWindows(plan.Tree.Select(p => p.Pid).ToHashSet()))
-                CtrlC(plan, exe);
+            PlatformBackend.Current.RequestGentleClose(plan.Target.Id, [.. plan.Tree.Select(p => p.Id)], exe);
             if (WaitGone(plan.Target.Id, TimeSpan.FromSeconds(5)))
                 return Finish(plan, force);
             return Log(plan, force, ActionResult.NeedsForce, L.T("5 sn içinde kapanmadı", "Did not close within 5 s"));
         }
         // bottom up, each node checked again by creation time
-        foreach (var p in plan.Tree.AsEnumerable().Reverse()) Native.Terminate(p.Id);
+        foreach (var p in plan.Tree.AsEnumerable().Reverse()) PlatformBackend.Current.ForceTerminate(p.Id);
         WaitGone(plan.Target.Id, TimeSpan.FromSeconds(2));
         return Finish(plan, force);
     }
@@ -89,14 +88,14 @@ public static class Actions
     }
 
     /// Ctrl+C through our own helper process, so this GUI process never attaches to a console.
-    static void CtrlC(ActionPlan plan, string? exe)
+    internal static void CtrlC(ProcId target, IReadOnlyList<ProcId> tree, string? exe)
     {
         exe ??= Environment.ProcessPath;
         if (exe == null || !exe.EndsWith("AgentBar.exe", StringComparison.OrdinalIgnoreCase)) return;
-        var allowed = string.Join(",", plan.Tree.Select(p => p.Pid));
+        var allowed = string.Join(",", tree.Select(p => p.Pid));
         using var helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe)
         {
-            ArgumentList = { "--ctrl-c", plan.Target.Pid.ToString(), plan.Target.CreateTime.ToString(), allowed },
+            ArgumentList = { "--ctrl-c", target.Pid.ToString(), target.CreateTime.ToString(), allowed },
             UseShellExecute = false, CreateNoWindow = true,
         });
         helper?.WaitForExit(3000);
@@ -121,21 +120,21 @@ public static class Actions
         if (args.Length < 4 || !int.TryParse(args[1], out var pid) || !long.TryParse(args[2], out var ctime)) return 64;
         var allowed = args[3].Split(',').Select(int.Parse).ToHashSet();
         if (ProcDetails.Read(new ProcId(pid, ctime)) is not { AccessDenied: false }) return 2;
-        Native.FreeConsole();
-        if (!Native.AttachConsole(pid)) return 2;
+        WinConsole.FreeConsole();
+        if (!WinConsole.AttachConsole(pid)) return 2;
         try
         {
             var list = new uint[64];
-            var n = Native.GetConsoleProcessList(list, (uint)list.Length);
+            var n = WinConsole.GetConsoleProcessList(list, (uint)list.Length);
             if (list.Take((int)n).Any(p => p != Environment.ProcessId && !allowed.Contains((int)p))) return 3;
-            Native.SetConsoleCtrlHandler(IntPtr.Zero, true);
-            Native.GenerateConsoleCtrlEvent(0, 0);
+            WinConsole.SetConsoleCtrlHandler(IntPtr.Zero, true);
+            WinConsole.GenerateConsoleCtrlEvent(0, 0);
             Thread.Sleep(300);
             return 0;
         }
         finally
         {
-            Native.FreeConsole();
+            WinConsole.FreeConsole();
         }
     }
 }
@@ -189,57 +188,11 @@ public static class Audit
     }
 }
 
-static partial class Native
+static class WinConsole
 {
     [DllImport("kernel32", SetLastError = true)] public static extern bool AttachConsole(int pid);
     [DllImport("kernel32")] public static extern bool FreeConsole();
     [DllImport("kernel32")] public static extern uint GetConsoleProcessList(uint[] list, uint count);
     [DllImport("kernel32")] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
     [DllImport("kernel32")] public static extern bool GenerateConsoleCtrlEvent(uint ev, uint group);
-    [DllImport("kernel32", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-    [DllImport("kernel32")] static extern bool TerminateProcess(IntPtr h, uint code);
-    [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
-    [DllImport("kernel32")] static extern bool GetProcessTimes(IntPtr h, out long c, out long e, out long k, out long u);
-    [DllImport("user32")] static extern bool EnumWindows(EnumProc p, IntPtr l);
-    [DllImport("user32")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
-    delegate bool EnumProc(IntPtr h, IntPtr l);
-
-    [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
-
-    /// Lets a tool window take the keyboard (the settings text box), until it is hidden again.
-    public static void Activate(System.Windows.Window w)
-    {
-        var h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
-        var ex = GetWindowLongPtr(h, -20).ToInt64() & ~0x08000000L;
-        SetWindowLongPtr(h, -20, new IntPtr(ex));
-        SetForegroundWindow(h);
-    }
-
-    /// Terminates one process, but only if it is still the same process (creation time).
-    public static bool Terminate(ProcId id)
-    {
-        var h = OpenProcess(0x0001 | 0x1000, false, id.Pid);   // TERMINATE | QUERY_LIMITED_INFORMATION
-        if (h == IntPtr.Zero) return false;
-        try
-        {
-            return GetProcessTimes(h, out var c, out var e, out _, out _) && c == id.CreateTime && e == 0 && TerminateProcess(h, 1);
-        }
-        finally
-        {
-            CloseHandle(h);
-        }
-    }
-
-    /// Posts WM_CLOSE to the visible top-level windows of these processes; false when none has one.
-    public static bool CloseWindows(ISet<int> pids)
-    {
-        var any = false;
-        EnumWindows((h, _) =>
-        {
-            GetWindowThreadProcessId(h, out var pid);
-            if (pids.Contains((int)pid) && IsWindowVisible(h)) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); any = true; }
-            return true;
-        }, IntPtr.Zero);
-        return any;
-    }
 }
