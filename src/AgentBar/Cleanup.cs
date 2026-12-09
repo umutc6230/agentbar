@@ -47,7 +47,8 @@ public static class Cleanup
             {
                 if (Check(dir, rule.Root, inUse) != null) continue;
                 var (bytes, files, newest, truncated) = Measure(dir);
-                if (newest == null || nowUtc - newest.Value < MinAge) continue;   // empty dirs use their own time below
+                // a walk cut short has not seen every file: it cannot prove the folder is old, nor its size
+                if (truncated || newest == null || nowUtc - newest.Value < MinAge) continue;
                 result.Add(new TempCandidate(dir, rule.Name, rule.Root, bytes, files, newest.Value, truncated));
             }
         }
@@ -68,8 +69,9 @@ public static class Cleanup
         if (!full.StartsWith(rootFull + "\\", StringComparison.OrdinalIgnoreCase)) return L.T("İzin verilen kökün dışında", "Outside the allowed root");
         if (IsReparse(full)) return L.T("Bağlantı (junction/symlink), izlenmez", "A link (junction/symlink), never followed");
         // the final path must stay inside the root even if a parent is a link
-        if (FinalPath(full) is { } real && FinalPath(rootFull) is { } realRoot
-            && !real.StartsWith(realRoot.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+        if (FinalPath(full) is not { } real || FinalPath(rootFull) is not { } realRoot)
+            return L.T("Gerçek yolu çözülemedi", "Its real path could not be resolved");
+        if (!real.StartsWith(realRoot.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
             return L.T("Gerçek yolu kökün dışına çıkıyor", "Its real path leaves the root");
         if (Directory.Exists(System.IO.Path.Combine(full, ".git"))) return L.T("Git deposu", "A git repository");
         var lower = full.ToLowerInvariant() + "\\";
@@ -133,14 +135,17 @@ public static class Cleanup
     public static string? Recycle(TempCandidate c, IReadOnlyCollection<string> inUse)
     {
         if (Check(c.Path, c.Root, inUse) is { } why) return why;
+        if (WouldNotRecycle(c) is { } nuke) return nuke;
         try { Audit.Write(new AuditEntry(DateTime.UtcNow, "recycle", System.IO.Path.GetFileName(c.Path), 0, 0, "started", c.Rule)); }
         catch (Exception e) { return L.T("Denetim kaydı yazılamıyor: ", "Audit log not writable: ") + e.Message; }
         var op = new ShFileOp
         {
             Func = 3,   // FO_DELETE
             From = c.Path + "\0\0",
-            // FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT: Recycle Bin, no dialogs
-            Flags = 0x0040 | 0x0010 | 0x0400 | 0x0004,
+            // FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT: Recycle Bin, no dialogs.
+            // FOF_WANTNUKEWARNING: last line of defence if the checks above missed a case; Windows then asks
+            // instead of deleting for good without a word (FOF_NOCONFIRMATION alone allows that).
+            Flags = 0x0040 | 0x0010 | 0x0400 | 0x0004 | 0x4000,
         };
         var rc = SHFileOperationW(ref op);
         var ok = rc == 0 && !op.Aborted && !Directory.Exists(c.Path);
@@ -148,6 +153,53 @@ public static class Cleanup
         catch (Exception) { }
         return ok ? null : L.T($"Taşınamadı (kod {rc})", $"Could not move it (code {rc})");
     }
+
+    /// Why the Recycle Bin would not keep this folder (Windows would then delete it for good), or null.
+    static string? WouldNotRecycle(TempCandidate c)
+    {
+        try
+        {
+            var root = System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(c.Path))!;
+            var drive = new DriveInfo(root);
+            var (nuke, max) = BinSettings(root);
+            return RecycleRefusal(drive.DriveType, nuke, max, drive.TotalSize, c.Bytes, c.Truncated);
+        }
+        catch (Exception e)
+        {
+            return L.T("Geri Dönüşüm Kutusu denetlenemedi: ", "Could not check the Recycle Bin: ") + e.Message;
+        }
+    }
+
+    /// Pure rule, kept apart for tests. <paramref name="maxBytes"/>: the bin's size limit on this volume, if set.
+    internal static string? RecycleRefusal(DriveType drive, bool nukeOnDelete, long? maxBytes, long volumeBytes, long folderBytes, bool truncated)
+    {
+        if (drive != DriveType.Fixed) return L.T("Bu sürücüde Geri Dönüşüm Kutusu yok, kalıcı silinirdi", "No Recycle Bin on this drive, it would be deleted for good");
+        if (nukeOnDelete) return L.T("Geri Dönüşüm Kutusu kapalı (dosyaları hemen sil), kalıcı silinirdi", "The Recycle Bin is off (delete immediately), it would be deleted for good");
+        if (truncated) return L.T("Boyutu ölçülemedi (çok fazla dosya), kalıcı silinebilirdi", "Its size is unknown (too many files), it could be deleted for good");
+        // Windows' default bin size is about 5 % of the volume; stay 10 % under the limit
+        var limit = maxBytes ?? volumeBytes / 20;
+        if (folderBytes > limit / 10 * 9) return L.T("Geri Dönüşüm Kutusu'na sığmaz, kalıcı silinirdi", "Too large for the Recycle Bin, it would be deleted for good");
+        return null;
+    }
+
+    /// The user's Recycle Bin settings for the volume of <paramref name="root"/>: per volume, global and policy.
+    static (bool Nuke, long? MaxBytes) BinSettings(string root)
+    {
+        const string BitBucket = @"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket";
+        var sb = new System.Text.StringBuilder(64);
+        var guid = GetVolumeNameForVolumeMountPointW(root, sb, (uint)sb.Capacity)
+            && System.Text.RegularExpressions.Regex.Match(sb.ToString(), @"\{[0-9A-Fa-f-]+\}") is { Success: true } m ? m.Value : null;
+        using var global = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(BitBucket);
+        using var volume = guid != null ? Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"{BitBucket}\Volume\{guid}") : null;
+        using var policy = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer");
+        var nuke = (volume?.GetValue("NukeOnDelete") ?? global?.GetValue("NukeOnDelete")) is int n && n != 0
+            || policy?.GetValue("NoRecycleFiles") is int p && p != 0;
+        long? max = volume?.GetValue("MaxCapacity") is int mb ? mb * (1L << 20) : null;
+        return (nuke, max);
+    }
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool GetVolumeNameForVolumeMountPointW(string mountPoint, System.Text.StringBuilder name, uint size);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct ShFileOp
