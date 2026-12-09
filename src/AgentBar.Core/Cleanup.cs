@@ -132,8 +132,12 @@ public static class Cleanup
     }
 
     /// Moves one folder to the Recycle Bin after checking it again; audited. Returns null on success.
+    /// shortcut: moving to the Trash exists only for the Windows Recycle Bin; Linux/macOS show the page as unavailable.
+    public static bool Supported => OperatingSystem.IsWindows();
+
     public static string? Recycle(TempCandidate c, IReadOnlyCollection<string> inUse)
     {
+        if (!Supported) return L.T("Bu sistemde desteklenmiyor", "Not supported on this system");
         if (Check(c.Path, c.Root, inUse) is { } why) return why;
         if (WouldNotRecycle(c) is { } nuke) return nuke;
         try { Audit.Write(new AuditEntry(DateTime.UtcNow, "recycle", System.IO.Path.GetFileName(c.Path), 0, 0, "started", c.Rule)); }
@@ -185,6 +189,7 @@ public static class Cleanup
     /// The user's Recycle Bin settings for the volume of <paramref name="root"/>: per volume, global and policy.
     static (bool Nuke, long? MaxBytes) BinSettings(string root)
     {
+        if (!OperatingSystem.IsWindows()) return (true, null);
         const string BitBucket = @"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket";
         var sb = new System.Text.StringBuilder(64);
         var guid = GetVolumeNameForVolumeMountPointW(root, sb, (uint)sb.Capacity)
