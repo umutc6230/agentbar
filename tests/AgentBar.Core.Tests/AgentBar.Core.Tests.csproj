@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AgentBar.Core\AgentBar.Core.csproj" />
+    <ProjectReference Include="..\..\src\AgentBar.Desktop\AgentBar.Desktop.csproj" />
   </ItemGroup>
 
 </Project>
