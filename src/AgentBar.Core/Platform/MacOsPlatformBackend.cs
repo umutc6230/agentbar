@@ -60,11 +60,15 @@ public sealed class MacOsPlatformBackend : IPlatformBackend
         return uid == "0";
     }
 
-    public bool RequestGentleClose(ProcId id)
+    /// SIGTERM to the target only: a well-behaved CLI stops its own children.
+    public bool RequestGentleClose(ProcId target, IReadOnlyList<ProcId> tree, string? helperExe = null)
     {
-        if (ReadProcessDetails(id) == null) return false;
-        return kill(id.Pid, SigTerm) == 0;
+        if (ReadProcessDetails(target) == null) return false;
+        return kill(target.Pid, SigTerm) == 0;
     }
+
+    public bool OwnedByOtherUser(ProcId id) =>
+        uint.TryParse(RunTool("/bin/ps", $"-p {id.Pid} -o ruid=")?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var uid) && uid != getuid();
 
     public bool ForceTerminate(ProcId id)
     {
@@ -332,4 +336,7 @@ public sealed class MacOsPlatformBackend : IPlatformBackend
 
     [DllImport("libSystem.dylib", SetLastError = true)]
     static extern int kill(int pid, int sig);
+
+    [DllImport("libSystem.dylib")]
+    static extern uint getuid();
 }

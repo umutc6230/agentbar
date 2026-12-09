@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace AgentBar;
 
 public sealed class WindowsPlatformBackend : IPlatformBackend
@@ -28,7 +30,50 @@ public sealed class WindowsPlatformBackend : IPlatformBackend
 
     public bool IsElevated(ProcId id) => Security.WindowsIsElevated(id);
 
-    public bool RequestGentleClose(ProcId id) => false;
+    /// WM_CLOSE to the visible windows of the tree; without one, Ctrl+C through the helper.
+    public bool RequestGentleClose(ProcId target, IReadOnlyList<ProcId> tree, string? helperExe = null)
+    {
+        if (CloseWindows(tree.Select(p => p.Pid).ToHashSet())) return true;
+        Actions.CtrlC(target, tree, helperExe);
+        return true;
+    }
 
-    public bool ForceTerminate(ProcId id) => false;
+    public bool ForceTerminate(ProcId id)
+    {
+        var h = OpenProcess(0x0001 | 0x1000, false, id.Pid);   // TERMINATE | QUERY_LIMITED_INFORMATION
+        if (h == IntPtr.Zero) return false;
+        try
+        {
+            return GetProcessTimes(h, out var c, out var e, out _, out _) && c == id.CreateTime && e == 0 && TerminateProcess(h, 1);
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
+    public bool OwnedByOtherUser(ProcId id) => false;
+
+    /// Posts WM_CLOSE to the visible top-level windows of these processes; false when none has one.
+    static bool CloseWindows(ISet<int> pids)
+    {
+        var any = false;
+        EnumWindows((h, _) =>
+        {
+            GetWindowThreadProcessId(h, out var pid);
+            if (pids.Contains((int)pid) && IsWindowVisible(h)) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); any = true; }
+            return true;
+        }, IntPtr.Zero);
+        return any;
+    }
+
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("kernel32", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32")] static extern bool TerminateProcess(IntPtr h, uint code);
+    [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32")] static extern bool GetProcessTimes(IntPtr h, out long c, out long e, out long k, out long u);
 }

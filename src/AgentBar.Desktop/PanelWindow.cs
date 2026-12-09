@@ -26,7 +26,9 @@ public sealed class PanelWindow : Window
     ScanResult? _lastScan;
     IReadOnlyList<ResidueCandidate> _lastResidues = [];
     Settings _lastSettings = Settings.Default;
-    ProcInfo? _pendingClose;
+    ActionPlan? _pendingPlan;
+    bool _pendingForce;
+    bool _closing;
 
     static readonly IBrush BgDark = new SolidColorBrush(Color.Parse("#111318"));
     static readonly IBrush CardDark = new SolidColorBrush(Color.Parse("#191C24"));
@@ -123,13 +125,9 @@ public sealed class PanelWindow : Window
             Foreground = Brushes.White,
             TextWrapping = TextWrapping.Wrap,
         };
-        _confirmGentleBtn = SmallButton("SIGTERM", () => ExecutePendingClose(force: false));
-        _confirmForceBtn = SmallButton("SIGKILL", () => ExecutePendingClose(force: true));
-        _confirmCancelBtn = SmallButton(L.T("İptal", "Cancel"), () =>
-        {
-            _pendingClose = null;
-            if (_confirmBanner != null) _confirmBanner.IsVisible = false;
-        });
+        _confirmGentleBtn = SmallButton(L.T("Kapat", "Close"), () => ExecutePendingClose(force: false));
+        _confirmForceBtn = SmallButton(L.T("Zorla kapat", "Force close"), () => ExecutePendingClose(force: true));
+        _confirmCancelBtn = SmallButton(L.T("İptal", "Cancel"), HideConfirm);
 
         _confirmBanner = new Border
         {
@@ -248,7 +246,7 @@ public sealed class PanelWindow : Window
             var sub = $"PID {s.RootPid} · {s.Processes.Count} proc · {L.Bytes(s.PrivateBytes)}{ports}{launcher}";
             var rootProc = _lastScan?.All.FirstOrDefault(p => p.Pid == s.RootPid)
                 ?? new ProcInfo(s.RootPid, 0, s.StartedUtc.ToFileTimeUtc(), s.Name, 0, 1, 0, s.WorkingSet, s.PrivateBytes);
-            _listHost.Children.Add(ItemCard(s.Name, sub, rootProc));
+            _listHost.Children.Add(ItemCard(s.Name, sub, rootProc, s.Key));
         }
     }
 
@@ -264,7 +262,7 @@ public sealed class PanelWindow : Window
         {
             var reason = string.Join(", ", r.Reasons);
             var sub = $"PID {r.Proc.Pid} · {L.Bytes(r.Proc.PrivateBytes)} · {reason}";
-            _listHost.Children.Add(ItemCard(r.Proc.Image, sub, r.Proc, AccentOrange));
+            _listHost.Children.Add(ItemCard(r.Proc.Image, sub, r.Proc, null, AccentOrange));
         }
     }
 
@@ -281,7 +279,7 @@ public sealed class PanelWindow : Window
         foreach (var g in groups)
         {
             var sub = $"{g.Count} proc · {L.Bytes(g.Total)} · PID {g.Top.Pid}";
-            _listHost.Children.Add(ItemCard(g.Image, sub, g.Top));
+            _listHost.Children.Add(ItemCard(g.Image, sub, g.Top, null));
         }
     }
 
@@ -318,12 +316,16 @@ public sealed class PanelWindow : Window
         _listHost.Children.Add(card);
     }
 
-    Border ItemCard(string title, string subtitle, ProcInfo target, IBrush? titleBrush = null)
+    HashSet<string> UserProtected() => _lastSettings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <param name="sessionKey">The session closed on purpose: its own processes are then allowed.</param>
+    Border ItemCard(string title, string subtitle, ProcInfo target, string? sessionKey, IBrush? titleBrush = null)
     {
-        var protectedProc = Guard.AlwaysProtected(target, _lastSettings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        var serviceChosen = sessionKey != null && _lastScan?.Sessions.Any(s => s.Key == sessionKey && s.Kind == AgentKind.Service) == true;
+        var protectedProc = Guard.AlwaysProtected(target, UserProtected(), serviceChosen);
         var closeBtn = SmallButton(
             protectedProc ? L.T("Korumalı", "Protected") : L.T("Kapat", "Close"),
-            () => RequestClose(target));
+            () => RequestClose(target, title, sessionKey));
         closeBtn.IsEnabled = !protectedProc;
 
         var dock = new DockPanel();
@@ -350,29 +352,74 @@ public sealed class PanelWindow : Window
         };
     }
 
-    void RequestClose(ProcInfo target)
+    /// Same pipeline as Windows (PRD FR-A01): a plan with the whole tree, hard guards, 60 s to confirm, audit
+    /// before acting, gentle first and force only after a second confirmation.
+    void RequestClose(ProcInfo target, string title, string? sessionKey)
     {
-        _pendingClose = target;
+        if (_lastScan == null || _closing) return;
+        var plan = Actions.Plan(target, $"{title} PID {target.Pid}", sessionKey, _lastScan, DateTime.UtcNow, UserProtected());
+        if (plan.Blocked is { } why)
+        {
+            HideConfirm();
+            _statusText.Text = L.T($"Kapatılamaz: {why}", $"Cannot close: {why}");
+            return;
+        }
+        _pendingPlan = plan;
+        _pendingForce = false;
+        var extra = plan.Tree.Count - 1;
+        var ports = plan.Ports.Count > 0 ? " · " + L.T("portlar", "ports") + " :" + string.Join(", :", plan.Ports) : "";
         _confirmText.Text = L.T(
-            $"{target.Image} (PID {target.Pid}) kapatılsın mı? Önce nazik SIGTERM gönderilir.",
-            $"Close {target.Image} (PID {target.Pid})? Gentle SIGTERM is recommended first.");
+            $"{target.Image} (PID {target.Pid}){(extra > 0 ? $" ve {extra} alt süreç" : "")} kapatılsın mı?{ports}\nÖnce nazikçe kapanması istenir.",
+            $"Close {target.Image} (PID {target.Pid}){(extra > 0 ? $" and {extra} child processes" : "")}?{ports}\nIt is asked to exit on its own first.");
+        _confirmGentleBtn.IsVisible = true;
+        _confirmForceBtn.IsVisible = false;
         _confirmBanner.IsVisible = true;
+    }
+
+    void HideConfirm()
+    {
+        _pendingPlan = null;
+        _pendingForce = false;
+        _confirmBanner.IsVisible = false;
     }
 
     void ExecutePendingClose(bool force)
     {
-        if (_pendingClose == null) return;
-        var target = _pendingClose;
-        _pendingClose = null;
-        _confirmBanner.IsVisible = false;
+        if (_pendingPlan is not { } plan || _closing || force != _pendingForce) return;
+        _closing = true;
+        _confirmGentleBtn.IsEnabled = _confirmForceBtn.IsEnabled = false;
+        _statusText.Text = L.T($"Kapatılıyor: {plan.Target.Image} (PID {plan.Target.Pid})...", $"Closing {plan.Target.Image} (PID {plan.Target.Pid})...");
+        var protect = UserProtected();
+        var signatures = _lastSettings.Signatures();
+        Task.Run(() =>
+        {
+            (ActionResult Result, string Detail) outcome;
+            try { outcome = Actions.Execute(plan, force, () => Scanner.Run(signatures, cpu: new CpuSampler()), userProtected: protect); }
+            catch (Exception e) { outcome = (ActionResult.Failed, e.GetBaseException().Message); }
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => Finished(plan, outcome.Result, outcome.Detail));
+        });
+    }
 
-        var ok = force
-            ? PlatformBackend.Current.ForceTerminate(target.Id)
-            : PlatformBackend.Current.RequestGentleClose(target.Id);
-
-        _statusText.Text = ok
-            ? L.T($"Sinyal gönderildi: {target.Image} (PID {target.Pid})", $"Signal sent: {target.Image} (PID {target.Pid})")
-            : L.T($"Kapatılamadı: {target.Image} (PID {target.Pid})", $"Could not close: {target.Image} (PID {target.Pid})");
+    void Finished(ActionPlan plan, ActionResult result, string detail)
+    {
+        _closing = false;
+        _confirmGentleBtn.IsEnabled = _confirmForceBtn.IsEnabled = true;
+        if (result == ActionResult.NeedsForce)
+        {
+            // second confirmation: force ends it at once and loses unsaved work
+            _pendingPlan = plan with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl };
+            _pendingForce = true;
+            _confirmText.Text = L.T(
+                $"{plan.Target.Image} {detail.ToLowerInvariant()}. Zorla kapatılsın mı? Kaydedilmemiş iş kaybolur, geri alınamaz.",
+                $"{plan.Target.Image}: {detail}. Force close it? Unsaved work is lost; this cannot be undone.");
+            _confirmGentleBtn.IsVisible = false;
+            _confirmForceBtn.IsVisible = true;
+            _confirmBanner.IsVisible = true;
+            return;
+        }
+        HideConfirm();
+        var ok = result is ActionResult.Success or ActionResult.AlreadyExited;
+        _statusText.Text = (ok ? "✓ " : "⚠ ") + $"{plan.Target.Image} (PID {plan.Target.Pid}): {detail}";
         _onRefresh();
     }
 
