@@ -352,7 +352,7 @@ public sealed partial class FlyoutWindow
                 var sessionKey = FindOwningSessionKey(fresh, live.Id);
                 var plan = Actions.Plan(live, $"{live.Image} PID {live.Pid} (RAM)", sessionKey, fresh, DateTime.UtcNow, protect);
                 if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); progress(i + 1, label); continue; }
-                var (r, _) = Actions.Execute(plan, false, watcher.ScanBlocking, userProtected: protect);
+                var (r, _) = Actions.Execute(plan, false, () => fresh, userProtected: protect);   // fresh is a moment old: one scan less per process
                 if (r == ActionResult.NeedsForce)
                     (r, _) = Actions.Execute(plan with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking, userProtected: protect);
                 if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++;
