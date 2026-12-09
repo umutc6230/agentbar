@@ -155,7 +155,7 @@ public static class Cleanup
     }
 
     /// Why the Recycle Bin would not keep this folder (Windows would then delete it for good), or null.
-    static string? WouldNotRecycle(TempCandidate c)
+    internal static string? WouldNotRecycle(TempCandidate c)
     {
         try
         {
