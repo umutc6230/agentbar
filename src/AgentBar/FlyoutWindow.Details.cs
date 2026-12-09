@@ -601,19 +601,29 @@ public sealed partial class FlyoutWindow
 
             foreach (var t in HookInstaller.Targets)
             {
-                var on = HookInstaller.Installed(t.Path);
+                var hooked = HookInstaller.InstalledExe(t.Path);
+                var on = hooked != null;
+                var self = Environment.ProcessPath ?? "AgentBar.exe";
+                // the hook runs the exe it was installed from: a moved or deleted copy silently breaks it
+                var stale = on && !string.Equals(hooked, self, StringComparison.OrdinalIgnoreCase);
                 var exists = System.IO.File.Exists(t.Path) || System.IO.Directory.Exists(System.IO.Path.GetDirectoryName(t.Path));
                 var row = new Grid();
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var left = new StackPanel();
                 left.Children.Add(Theme.Text(t.Name, 12, Theme.Primary, FontWeights.SemiBold));
-                left.Children.Add(Theme.Text(on ? L.T("● Kurulu", "● Installed") : exists ? L.T("○ Kurulabilir", "○ Available") : L.T("Araç bulunamadı", "Tool not found"),
-                    10.5, on ? Theme.Accent : Theme.Tertiary));
+                left.Children.Add(Theme.Text(
+                    stale ? (System.IO.File.Exists(hooked)
+                            ? L.T("● Kurulu, başka bir AgentBar kopyasını çalıştırıyor", "● Installed, runs another AgentBar copy")
+                            : L.T("● Kurulu ama gösterdiği AgentBar.exe yok: güncelle", "● Installed, but its AgentBar.exe is gone: update it"))
+                        : on ? L.T("● Kurulu", "● Installed") : exists ? L.T("○ Kurulabilir", "○ Available") : L.T("Araç bulunamadı", "Tool not found"),
+                    10.5, stale ? Theme.Warn : on ? Theme.Accent : Theme.Tertiary).With(x => x.TextWrapping = TextWrapping.Wrap));
                 row.Children.Add(left);
-                var btn = on
+                var btn = stale
+                    ? Button(L.T("Güncelle", "Update"), () => { outcome = HookInstaller.Install(t, self); Render(); }, Theme.Accent)
+                    : on
                     ? Button(L.T("Kaldır", "Remove"), () => { outcome = HookInstaller.Uninstall(t); Render(); }, Theme.Hot)
-                    : Button(L.T("Kur", "Install"), () => { outcome = HookInstaller.Install(t, Environment.ProcessPath ?? "AgentBar.exe"); Render(); }, Theme.Accent, exists);
+                    : Button(L.T("Kur", "Install"), () => { outcome = HookInstaller.Install(t, self); Render(); }, Theme.Accent, exists);
                 btn.Margin = new Thickness(6, 0, -6, 0);
                 Grid.SetColumn(btn, 1);
                 row.Children.Add(btn);
