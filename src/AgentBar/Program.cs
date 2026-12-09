@@ -126,7 +126,8 @@ public static class Program
             Log.Error("ui", e.Exception);
             e.Handled = true;
         };
-        var watcher = new Watcher();
+        var ui = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        var watcher = new Watcher(a => ui.InvokeAsync(a).Task, a => ui.BeginInvoke(a)) { ReloadTheme = Theme.Reload };
         new StripWindow(watcher).Show();
         Screens.Watch(watcher);
         watcher.Start();

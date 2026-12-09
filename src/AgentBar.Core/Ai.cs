@@ -20,7 +20,7 @@ public static class AiKey
         {
             try
             {
-                if (File.Exists(FilePath)) return Encoding.UTF8.GetString(Dpapi.Unprotect(File.ReadAllBytes(FilePath)));
+                if (OperatingSystem.IsWindows() && File.Exists(FilePath)) return Encoding.UTF8.GetString(Dpapi.Unprotect(File.ReadAllBytes(FilePath)));
             }
             catch (Exception) { return null; }   // another user or PC: the key has to be entered again
             return Environment.GetEnvironmentVariable("OPENROUTER_API_KEY")?.Trim().Trim('"', '\'') is { Length: > 0 } env ? env : null;
@@ -29,8 +29,12 @@ public static class AiKey
 
     public static bool FromEnvironment => !File.Exists(FilePath) && ApiKey != null;
 
+    /// shortcut: only Windows stores the key (DPAPI); Linux/macOS read OPENROUTER_API_KEY until a keyring backend exists.
+    public static bool CanSave => OperatingSystem.IsWindows();
+
     public static void Save(string key)
     {
+        if (!CanSave) throw new PlatformNotSupportedException(L.T("Bu sistemde anahtar kaydedilemiyor; OPENROUTER_API_KEY ortam değişkenini kullan.", "This system cannot store the key; use the OPENROUTER_API_KEY environment variable."));
         Directory.CreateDirectory(AppData.Dir);
         var tmp = FilePath + ".tmp";
         File.WriteAllBytes(tmp, Dpapi.Protect(Encoding.UTF8.GetBytes(key.Trim())));
