@@ -78,6 +78,27 @@ public static class Look
 
     public static Control Spinner(double size, IBrush brush) => new SpinnerControl(size, brush);
 
+    /// Compact inline sparkline for memory trend history (needs >= 3 samples).
+    public static Control Sparkline(IReadOnlyList<long> samples, IBrush stroke, double width = 34, double height = 11)
+    {
+        var min = samples.Min();
+        var max = samples.Max();
+        var span = Math.Max(1.0, max - min);
+        var pts = new Points();
+        for (var i = 0; i < samples.Count; i++)
+        {
+            var x = samples.Count == 1 ? width : (double)i / (samples.Count - 1) * width;
+            var y = max == min ? height / 2.0 : height - 1 - ((samples[i] - min) / span) * (height - 2);
+            pts.Add(new Point(x, y));
+        }
+        return new Polyline
+        {
+            Points = pts, Stroke = stroke, StrokeThickness = 1.4,
+            StrokeJoin = PenLineJoin.Round, StrokeLineCap = PenLineCap.Round,
+            Width = width, Height = height, VerticalAlignment = VerticalAlignment.Center,
+        };
+    }
+
     /// Thin progress bar: a sliding shimmer when indeterminate, a capsule Track when determinate.
     public static Control AnimatedProgressBar(double? fraction, double height, IBrush fill) =>
         fraction is { } f ? new Track(Math.Max(0.08, Math.Clamp(f, 0, 1)), height, fill) : new ShimmerBar(height, fill);

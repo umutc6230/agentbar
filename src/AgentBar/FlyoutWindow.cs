@@ -222,15 +222,35 @@ public sealed partial class FlyoutWindow : CardWindow
         var name = Theme.Text(s.Launcher is { } l ? $"{s.Name} · {l}" : s.Name, 12.5, Theme.Primary, FontWeights.SemiBold)
             .With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = s.Path; });
         top.Children.Add(name);
-        var ram = Theme.Text(L.Bytes(s.PrivateBytes), 12, Theme.Primary);
-        Grid.SetColumn(ram, 1);
-        top.Children.Add(ram);
+        var trend = watcher.TrendFor(s.Key);
+        var ramBox = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (trend is { Samples.Count: >= 3 })
+        {
+            var spark = Theme.Sparkline(trend.Samples, trend.Growing ? Theme.Warn : Theme.Tertiary)
+                .With(x =>
+                {
+                    x.Margin = new Thickness(6, 0, 6, 0);
+                    x.ToolTip = trend.DeltaBytes >= 0
+                        ? L.T($"Son {PanelRows.Age(trend.Window)}: +{L.Bytes(trend.DeltaBytes)} (+{trend.RateMbPerMin:0.#} MB/dk)", $"Last {PanelRows.Age(trend.Window)}: +{L.Bytes(trend.DeltaBytes)} (+{trend.RateMbPerMin:0.#} MB/min)")
+                        : L.T($"Son {PanelRows.Age(trend.Window)}: -{L.Bytes(-trend.DeltaBytes)}", $"Last {PanelRows.Age(trend.Window)}: -{L.Bytes(-trend.DeltaBytes)}");
+                });
+            ramBox.Children.Add(spark);
+        }
+        ramBox.Children.Add(Theme.Text(L.Bytes(s.PrivateBytes), 12, trend?.Growing == true ? Theme.Warn : Theme.Primary));
+        Grid.SetColumn(ramBox, 1);
+        top.Children.Add(ramBox);
         sp.Children.Add(top);
         sp.Children.Add(Theme.Text(L.T($"PID {s.RootPid} · {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} önce başladı · {s.Processes.Count} süreç · CPU {PanelRows.Cpu(s.Cpu)}",
             $"PID {s.RootPid} · started {PanelRows.Age(DateTime.UtcNow - s.StartedUtc)} ago · {s.Processes.Count} processes · CPU {PanelRows.Cpu(s.Cpu)}"), 11, Theme.Secondary)
             .With(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
         var tags = new WrapPanel();
-        foreach (var (text, sev) in PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s), watcher.GpuFor(s))) tags.Children.Add(Chip(text, sev));
+        foreach (var (text, sev) in PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s), watcher.GpuFor(s), trend))
+        {
+            if (text.StartsWith(':') && int.TryParse(text[1..], out var portNum) && Ports.LocalUrl(portNum) is { } url)
+                tags.Children.Add(LinkChip($"{text} ↗", sev, () => Theme.Open(url), L.T($"Tarayıcıda aç: {url}", $"Open in browser: {url}")));
+            else
+                tags.Children.Add(Chip(text, sev));
+        }
         sp.Children.Add(tags);
 
         if (ActiveJobBlock(s.Key) is { } jobBlock) { sp.Children.Add(jobBlock); return sp; }

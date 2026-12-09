@@ -111,6 +111,23 @@ public abstract class CardWindow : System.Windows.Window
         };
     }
 
+    /// A clickable rounded chip (e.g. a local port that opens in the browser).
+    public static Border LinkChip(string text, Severity sev, Action click, string? tooltip = null)
+    {
+        var fg = sev switch { Severity.Danger => Theme.Hot, Severity.Warn => Theme.Warn, _ => Theme.Accent };
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(0, 3, 4, 0),
+            BorderBrush = fg, BorderThickness = new Thickness(0.8), Background = Brushes.Transparent,
+            Cursor = Cursors.Hand, Child = Theme.Text(text, 10.5, fg),
+        };
+        if (tooltip != null) b.ToolTip = tooltip;
+        b.MouseEnter += (_, _) => b.Background = Theme.Fg(0.08);
+        b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        BindAction(b, click);
+        return b;
+    }
+
     /// A clickable full-width row with a hover tint and a chevron.
     public static Border Row(FrameworkElement content, Action click, bool chevron = true)
     {
@@ -170,6 +187,9 @@ public sealed class PanelWindow : CardWindow
     /// Optional active auto-close countdown running in the background after its toast auto-hid.
     public Func<(int Count, int SecondsLeft, string Summary, Action Cancel, Action ConfirmNow)?>? ActiveCountdown { get; set; }
 
+    /// Called when the user clicks the quick-jump attention banner in the panel.
+    public Action<AttentionItem>? JumpToSession { get; set; }
+
     public void Render()
     {
         var offset = bodyScroll?.VerticalOffset ?? 0;
@@ -210,6 +230,8 @@ public sealed class PanelWindow : CardWindow
             header.Children.Add(banner);
         if (CountdownBanner() is { } cdBanner)
             header.Children.Add(cdBanner);
+        if (AttentionBanner() is { } attBanner)
+            header.Children.Add(attBanner);
         var scan = watcher.Last;
         if (scan == null)
         {
@@ -305,6 +327,47 @@ public sealed class PanelWindow : CardWindow
         Theme.StyleScrolling(bodyScroll);
         frame.Children.Add(bodyScroll);
         return frame;
+    }
+
+    FrameworkElement? AttentionBanner()
+    {
+        var items = watcher.AttentionItems;
+        if (items.Count == 0) return null;
+        var first = items[0];
+        var waiting = first.Kind == AttentionKind.Waiting;
+        var tint = waiting ? Theme.Warn : Theme.Accent;
+        var box = new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 6, 5, 6), Margin = new Thickness(10, 6, 10, 2),
+            Background = Theme.Tint(tint, 0.11),
+            BorderBrush = Theme.Tint(tint, 0.45),
+            BorderThickness = new Thickness(1),
+        };
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var label = (waiting ? L.T("⏳ Onay bekliyor", "⏳ Waiting") : L.T("✓ İşi bitti", "✓ Finished"))
+            + " · " + first.Session.Name
+            + (first.Project is { } proj ? $" ({proj})" : "");
+        row.Children.Add(Theme.Text(label, 11.5, Theme.Primary, FontWeights.SemiBold)
+            .With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = label; }));
+        var btnTitle = items.Count > 1
+            ? L.T($"Sonraki ({items.Count})", $"Next ({items.Count})")
+            : L.T("Öne getir", "Focus");
+        var btn = Button(btnTitle, () =>
+        {
+            if (JumpToSession != null) JumpToSession(first);
+            else if (watcher.Last is { } scan && first.Session.Processes.Count > 0)
+            {
+                watcher.Attention.MarkSeen(first);
+                if (!Native.FocusLauncher(scan, first.Session.Processes[0].Id))
+                    Flyout.Open(FlyoutWindow.Page.Agent, first.Session.Agent);
+            }
+        }, tint).With(b => { b.Padding = new Thickness(6, 2, 6, 2); b.Margin = new Thickness(4, 0, 0, 0); b.ToolTip = L.T("Kısayol: Ctrl+Alt+A", "Shortcut: Ctrl+Alt+A"); });
+        Grid.SetColumn(btn, 1);
+        row.Children.Add(btn);
+        box.Child = row;
+        return box;
     }
 
     FrameworkElement? CountdownBanner()
@@ -484,9 +547,11 @@ public sealed class PanelWindow : CardWindow
     }
 
     /// RAM, CPU and commit side by side: label, value, a thin bar; one summary line below.
-    FrameworkElement SystemBlock(ScanResult scan) => SystemBlock(scan, watcher.Awake, () => Flyout.Open(FlyoutWindow.Page.Memory, null));
+    FrameworkElement SystemBlock(ScanResult scan) => SystemBlock(scan, watcher.Awake, watcher.LoadedModels,
+        () => Flyout.Open(FlyoutWindow.Page.Memory, null),
+        () => Flyout.Open(FlyoutWindow.Page.Services, null));
 
-    static FrameworkElement SystemBlock(ScanResult scan, bool awakeNow, Action? openMemory = null)
+    static FrameworkElement SystemBlock(ScanResult scan, bool awakeNow, IReadOnlyList<LocalModelInfo> models, Action? openMemory = null, Action? openServices = null)
     {
         var s = scan.System;
         var level = StripModel.From(scan, false).Level;
@@ -536,6 +601,19 @@ public sealed class PanelWindow : CardWindow
         var sp = new StackPanel();
         sp.Children.Add(g);
         sp.Children.Add(summary);
+        if (models.Count > 0)
+        {
+            var totalVram = models.Sum(m => m.VramBytes);
+            var text = models.Count == 1
+                ? $"🧠 {models[0].ServerName} · {models[0].Name}" + (models[0].VramBytes > 0 ? $" · VRAM {L.Bytes(models[0].VramBytes)}" : "")
+                : L.T($"🧠 {models.Count} yerel model yüklü", $"🧠 {models.Count} local models loaded")
+                    + (totalVram > 0 ? $" · VRAM {L.Bytes(totalVram)}" : "");
+            var tip = string.Join("\n", models.Select(m => $"{m.ServerName}: {m.Name}" + (m.VramBytes > 0 ? $" (VRAM {L.Bytes(m.VramBytes)})" : "")));
+            var modelLine = Theme.Text(text, 11, Theme.Accent)
+                .With(t => { t.Margin = new Thickness(12, -3, 12, 7); t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = tip; t.Cursor = openServices != null ? Cursors.Hand : Cursors.Arrow; });
+            if (openServices != null) modelLine.MouseLeftButtonUp += (_, e) => { e.Handled = true; openServices(); };
+            sp.Children.Add(modelLine);
+        }
         return sp;
     }
 
@@ -559,7 +637,8 @@ public sealed class PanelWindow : CardWindow
         if (idleN > 0) parts.Add(L.T($"{idleN} boşta", $"{idleN} idle"));
         if (parts.Count > 0)
             name.Inlines.Add(new System.Windows.Documents.Run("  " + string.Join(" · ", parts)) { Foreground = Theme.Tertiary, FontWeight = FontWeights.Normal, FontSize = 10.5 });
-        var worst = sessions.SelectMany(s => PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s))).Select(t => t.Sev).DefaultIfEmpty(Severity.Info).Max();
+        var growing = sessions.Any(s => watcher.TrendFor(s.Key)?.Growing == true);
+        var worst = sessions.SelectMany(s => PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s), watcher.GpuFor(s), watcher.TrendFor(s.Key))).Select(t => t.Sev).DefaultIfEmpty(Severity.Info).Max();
         if (worst > Severity.Info)
             name.Inlines.Add(new System.Windows.Documents.Run("  ●") { Foreground = worst == Severity.Danger ? Theme.Hot : Theme.Warn, FontSize = 9 });
         Grid.SetColumn(name, 1);
@@ -568,7 +647,7 @@ public sealed class PanelWindow : CardWindow
         var c = Theme.Text(PanelRows.Cpu(cpu), 11.5, Theme.Secondary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
         Grid.SetColumn(c, 2);
         g.Children.Add(c);
-        var r = Theme.Text(L.Bytes(sessions.Sum(s => s.PrivateBytes)), 11.5, Theme.Primary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
+        var r = Theme.Text((growing ? "↗" : "") + L.Bytes(sessions.Sum(s => s.PrivateBytes)), 11.5, growing ? Theme.Warn : Theme.Primary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
         Grid.SetColumn(r, 3);
         g.Children.Add(r);
         return Row(g, () => Flyout.Open(FlyoutWindow.Page.Agent, agent));

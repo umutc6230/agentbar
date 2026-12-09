@@ -128,6 +128,23 @@ public abstract class CardWindow : Window
         };
     }
 
+    /// A clickable rounded chip (e.g. a local port that opens in the browser).
+    public static Border LinkChip(string text, Severity sev, Action click, string? tooltip = null)
+    {
+        var fg = sev switch { Severity.Danger => Look.Hot, Severity.Warn => Look.Warn, _ => Look.Accent };
+        var b = new Border
+        {
+            CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(0, 3, 4, 0),
+            BorderBrush = fg, BorderThickness = new Thickness(0.8), Background = Brushes.Transparent,
+            Cursor = Cursors.Hand, Child = Look.Text(text, 10.5, fg),
+        };
+        if (tooltip != null) ToolTip.SetTip(b, tooltip);
+        b.PointerEntered += (_, _) => b.Background = Look.Fg(0.08);
+        b.PointerExited += (_, _) => b.Background = Brushes.Transparent;
+        BindAction(b, click);
+        return b;
+    }
+
     /// A clickable full-width row with a hover tint and a chevron.
     public static Border Row(Control content, Action click, bool chevron = true)
     {
@@ -187,6 +204,9 @@ public sealed class PanelWindow : CardWindow
     /// Optional active auto-close countdown running in the background after its toast auto-hid.
     public Func<(int Count, int SecondsLeft, string Summary, Action Cancel, Action ConfirmNow)?>? ActiveCountdown { get; set; }
 
+    /// Called when the user clicks the quick-jump attention banner in the panel.
+    public Action<AttentionItem>? JumpToSession { get; set; }
+
     public void Render()
     {
         var offset = bodyScroll?.Offset.Y ?? 0;
@@ -227,6 +247,8 @@ public sealed class PanelWindow : CardWindow
             header.Children.Add(banner);
         if (CountdownBanner() is { } cdBanner)
             header.Children.Add(cdBanner);
+        if (AttentionBanner() is { } attBanner)
+            header.Children.Add(attBanner);
         var scan = watcher.Last;
         if (scan == null)
         {
@@ -322,6 +344,47 @@ public sealed class PanelWindow : CardWindow
         Look.StyleScrolling(bodyScroll);
         frame.Children.Add(bodyScroll);
         return frame;
+    }
+
+    Control? AttentionBanner()
+    {
+        var items = watcher.AttentionItems;
+        if (items.Count == 0) return null;
+        var first = items[0];
+        var waiting = first.Kind == AttentionKind.Waiting;
+        var tint = waiting ? Look.Warn : Look.Accent;
+        var box = new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 6, 5, 6), Margin = new Thickness(10, 6, 10, 2),
+            Background = Look.Tint(tint, 0.11),
+            BorderBrush = Look.Tint(tint, 0.45),
+            BorderThickness = new Thickness(1),
+        };
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var label = (waiting ? L.T("⏳ Onay bekliyor", "⏳ Waiting") : L.T("✓ İşi bitti", "✓ Finished"))
+            + " · " + first.Session.Name
+            + (first.Project is { } proj ? $" ({proj})" : "");
+        row.Children.Add(Look.Text(label, 11.5, Look.Primary, FontWeights.SemiBold)
+            .With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; ToolTip.SetTip(t, label); }));
+        var btnTitle = items.Count > 1
+            ? L.T($"Sonraki ({items.Count})", $"Next ({items.Count})")
+            : L.T("Öne getir", "Focus");
+        var btn = Button(btnTitle, () =>
+        {
+            if (JumpToSession != null) JumpToSession(first);
+            else if (watcher.Last is { } scan && first.Session.Processes.Count > 0)
+            {
+                watcher.Attention.MarkSeen(first);
+                if (!Native.FocusLauncher(scan, first.Session.Processes[0].Id))
+                    Flyout.Open(FlyoutWindow.Page.Agent, first.Session.Agent);
+            }
+        }, tint).With(b => { b.Padding = new Thickness(6, 2, 6, 2); b.Margin = new Thickness(4, 0, 0, 0); });
+        Grid.SetColumn(btn, 1);
+        row.Children.Add(btn);
+        box.Child = row;
+        return box;
     }
 
     Control? CountdownBanner()
@@ -501,9 +564,11 @@ public sealed class PanelWindow : CardWindow
     }
 
     /// RAM, CPU and commit side by side: label, value, a thin bar; one summary line below.
-    Control SystemBlock(ScanResult scan) => SystemBlock(scan, watcher.Awake, () => Flyout.Open(FlyoutWindow.Page.Memory, null));
+    Control SystemBlock(ScanResult scan) => SystemBlock(scan, watcher.Awake, watcher.LoadedModels,
+        () => Flyout.Open(FlyoutWindow.Page.Memory, null),
+        () => Flyout.Open(FlyoutWindow.Page.Services, null));
 
-    static Control SystemBlock(ScanResult scan, bool awakeNow, Action? openMemory = null)
+    static Control SystemBlock(ScanResult scan, bool awakeNow, IReadOnlyList<LocalModelInfo> models, Action? openMemory = null, Action? openServices = null)
     {
         var s = scan.System;
         var level = StripModel.From(scan, false).Level;
@@ -553,6 +618,19 @@ public sealed class PanelWindow : CardWindow
         var sp = new StackPanel();
         sp.Children.Add(g);
         sp.Children.Add(summary);
+        if (models.Count > 0)
+        {
+            var totalVram = models.Sum(m => m.VramBytes);
+            var text = models.Count == 1
+                ? $"🧠 {models[0].ServerName} · {models[0].Name}" + (models[0].VramBytes > 0 ? $" · VRAM {L.Bytes(models[0].VramBytes)}" : "")
+                : L.T($"🧠 {models.Count} yerel model yüklü", $"🧠 {models.Count} local models loaded")
+                    + (totalVram > 0 ? $" · VRAM {L.Bytes(totalVram)}" : "");
+            var tip = string.Join("\n", models.Select(m => $"{m.ServerName}: {m.Name}" + (m.VramBytes > 0 ? $" (VRAM {L.Bytes(m.VramBytes)})" : "")));
+            var modelLine = Look.Text(text, 11, Look.Accent)
+                .With(t => { t.Margin = new Thickness(12, -3, 12, 7); t.TextTrimming = TextTrimming.CharacterEllipsis; ToolTip.SetTip(t, tip); t.Cursor = openServices != null ? Cursors.Hand : Cursors.Arrow; });
+            if (openServices != null) modelLine.PointerReleased += (_, e) => { e.Handled = true; openServices(); };
+            sp.Children.Add(modelLine);
+        }
         return sp;
     }
 
@@ -576,7 +654,8 @@ public sealed class PanelWindow : CardWindow
         if (idleN > 0) parts.Add(L.T($"{idleN} boşta", $"{idleN} idle"));
         if (parts.Count > 0)
             name.AddRun(new Run("  " + string.Join(" · ", parts)) { Foreground = Look.Tertiary, FontWeight = FontWeights.Normal, FontSize = 10.5 });
-        var worst = sessions.SelectMany(s => PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s))).Select(t => t.Sev).DefaultIfEmpty(Severity.Info).Max();
+        var growing = sessions.Any(s => watcher.TrendFor(s.Key)?.Growing == true);
+        var worst = sessions.SelectMany(s => PanelRows.Tags(s, watcher.IdleFor(s.Key), watcher.HookFor(s), watcher.SameProject(s), watcher.GpuFor(s), watcher.TrendFor(s.Key))).Select(t => t.Sev).DefaultIfEmpty(Severity.Info).Max();
         if (worst > Severity.Info)
             name.AddRun(new Run("  ●") { Foreground = worst == Severity.Danger ? Look.Hot : Look.Warn, FontSize = 9 });
         Grid.SetColumn(name, 1);
@@ -585,7 +664,7 @@ public sealed class PanelWindow : CardWindow
         var c = Look.Text(PanelRows.Cpu(cpu), 11.5, Look.Secondary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
         Grid.SetColumn(c, 2);
         g.Children.Add(c);
-        var r = Look.Text(L.Bytes(sessions.Sum(s => s.PrivateBytes)), 11.5, Look.Primary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
+        var r = Look.Text((growing ? "↗" : "") + L.Bytes(sessions.Sum(s => s.PrivateBytes)), 11.5, growing ? Look.Warn : Look.Primary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
         Grid.SetColumn(r, 3);
         g.Children.Add(r);
         return Row(g, () => Flyout.Open(FlyoutWindow.Page.Agent, agent));

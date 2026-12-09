@@ -33,6 +33,9 @@ public static class Ports
         : a.Equals(IPAddress.Any) || a.Equals(IPAddress.IPv6Any) ? AddressClass.Any
         : AddressClass.Lan;
 
+    /// Browser URL for a local listening TCP port, or null if out of range.
+    public static string? LocalUrl(int port) => port is >= 1 and <= 65535 ? $"http://localhost:{port}" : null;
+
     /// Every TCP and UDP endpoint, IPv4 and IPv6, with its owning PID.
     public static List<Endpoint> Snapshot() => PlatformBackend.Current.SnapshotPorts();
 

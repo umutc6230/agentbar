@@ -34,6 +34,9 @@ public sealed class StripWindow : System.Windows.Window
     /// The taskbar this strip sits on: zero for the primary one, else a Shell_SecondaryTrayWnd (another monitor).
     readonly IntPtr secondaryTray;
     bool Primary => secondaryTray == IntPtr.Zero;
+    const int HotkeyId = 0x4142;
+    const int WmHotkey = 0x0312;
+    bool hotkeyRegistered;
 
     public StripWindow(Watcher watcher, IntPtr secondaryTray = default)
     {
@@ -42,6 +45,7 @@ public sealed class StripWindow : System.Windows.Window
         Panel = new PanelWindow(watcher)
         {
             Relayout = PlacePanel,
+            JumpToSession = item => JumpToAttention(item),
             ActiveCountdown = () => toast.IsCountdownActive
                 ? (toast.CountdownItems.Count, toast.CountdownSecondsLeft,
                     string.Join(", ", toast.CountdownItems.Take(2).Select(i => i.Session.Name)),
@@ -91,7 +95,19 @@ public sealed class StripWindow : System.Windows.Window
         item.MouseEnter += (_, _) => hover.Start();
         item.MouseLeftButtonUp += (_, _) => Clicked();
 
-        SourceInitialized += (_, _) => { Native.MakeToolWindow(this); Render(); keepOnTop.Start(); };
+        SourceInitialized += (_, _) =>
+        {
+            Native.MakeToolWindow(this);
+            if (Primary)
+            {
+                HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
+                ApplyHotkey();
+            }
+            Render();
+            keepOnTop.Start();
+        };
+        Closed += (_, _) => UnregisterHotkey();
+        watcher.SettingsChanged += ApplyHotkey;
         watcher.Changed += Render;
         toast.Clicked = () => { ShowPanel(pin: true); Panel.Flyout.Open(FlyoutWindow.Page.Residues, null); };
         watcher.Changed += () =>
@@ -114,9 +130,75 @@ public sealed class StripWindow : System.Windows.Window
             if (!watcher.Settings.Notifications || Panel.IsVisible || toast.IsCountdownActive) return;
             var waiting = watcher.Last.Sessions.Where(s => watcher.HookFor(s)?.InputRequired == true)
                 .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
-            if (!toast.OfferWaiting(waiting, StripRect(), wa)) toast.Offer(watcher.Residues, StripRect(), wa);
+            if (!toast.OfferWaiting(waiting, StripRect(), wa, onClick: () => JumpToAttention())) toast.Offer(watcher.Residues, StripRect(), wa);
         };
         if (Primary) SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { watcher.ApplyAppearance(); });
+    }
+
+    void ApplyHotkey()
+    {
+        if (!Primary) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        UnregisterHotkey();
+        if (watcher.Settings.GlobalHotkey)
+            hotkeyRegistered = Native.RegisterQuickJumpHotkey(hwnd, HotkeyId);
+    }
+
+    void UnregisterHotkey()
+    {
+        if (!hotkeyRegistered) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero) Native.UnregisterQuickJumpHotkey(hwnd, HotkeyId);
+        hotkeyRegistered = false;
+    }
+
+    IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WmHotkey && wParam.ToInt32() == HotkeyId)
+        {
+            handled = true;
+            JumpToAttention();
+        }
+        return IntPtr.Zero;
+    }
+
+    /// Focuses the next waiting/finished agent session; if none waits, toggles the panel.
+    public void JumpToAttention(AttentionItem? specific = null)
+    {
+        var scan = watcher.Last;
+        AttentionItem? target;
+        if (specific != null)
+        {
+            watcher.Attention.MarkSeen(specific);
+            target = specific;
+        }
+        else
+        {
+            target = watcher.Attention.Next(watcher.AttentionItems);
+        }
+
+        if (target == null || scan == null)
+        {
+            if (Panel.IsVisible) HidePanel(evenIfPinned: true);
+            else ShowPanel(pin: true);
+            return;
+        }
+
+        if (target.Session.Processes.Count > 0 && Native.FocusLauncher(scan, target.Session.Processes[0].Id))
+        {
+            HidePanel(evenIfPinned: true);
+            var title = target.Kind == AttentionKind.Waiting
+                ? L.T("⏳ Öne getirildi", "⏳ Focused")
+                : L.T("✓ Öne getirildi", "✓ Focused");
+            var label = target.Session.Name + (target.Project is { } proj ? " · " + proj : "");
+            if (IsVisible) toast.ShowInfo(title, label, StripRect(), MonitorWorkArea());
+        }
+        else
+        {
+            ShowPanel(pin: true);
+            Panel.Flyout.Open(FlyoutWindow.Page.Agent, target.Session.Agent);
+        }
     }
 
     /// The strip's own rectangle, in device-independent units.
@@ -374,6 +456,7 @@ public sealed class StripWindow : System.Windows.Window
         Item("X: @umutc6230", () => Theme.Open("https://x.com/umutc6230"));
         Item("GitHub: umutc6230", () => Theme.Open("https://github.com/umutc6230"));
         m.Items.Add(new Separator());
+        Item(L.T("Bekleyen ajana atla (Ctrl+Alt+A)", "Jump to waiting agent (Ctrl+Alt+A)"), () => JumpToAttention());
         Item(L.T("Şimdi tara", "Scan now"), watcher.ScanNow);
         Item(L.T("AgentBar'dan çık", "Quit AgentBar"), () => Application.Current.Shutdown());
         return m;
@@ -531,6 +614,15 @@ static partial class Native
             if (w == tray) return false;
         return true;
     }
+
+    [DllImport("user32")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+    [DllImport("user32")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    /// Registers Ctrl+Alt+A as a global quick-jump shortcut; false if already taken by another app.
+    public static bool RegisterQuickJumpHotkey(IntPtr hwnd, int id) =>
+        RegisterHotKey(hwnd, id, 0x0001 /* ALT */ | 0x0002 /* CONTROL */ | 0x4000 /* NOREPEAT */, 0x41 /* A */);
+
+    public static void UnregisterQuickJumpHotkey(IntPtr hwnd, int id) => UnregisterHotKey(hwnd, id);
 
     public static bool FullScreenAppInFront()
     {

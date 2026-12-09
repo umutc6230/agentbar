@@ -538,6 +538,17 @@ public sealed partial class FlyoutWindow
 
             // Card 4: Notifications & system
             var sysBody = new StackPanel();
+            sysBody.Children.Add(SwitchRow(
+                L.T("Genel kısayol (Ctrl+Alt+A)", "Global shortcut (Ctrl+Alt+A)"),
+                L.T("Onay bekleyen veya işi biten ajanın penceresini öne getirir; bekleyen yoksa paneli açar.",
+                    "Focuses the next waiting or finished agent window; toggles the panel when none waits."),
+                watcher.Settings.GlobalHotkey, on =>
+                {
+                    watcher.Settings = watcher.Settings with { GlobalHotkey = on };
+                    SaveSettings();
+                    watcher.NotifySettingsChanged();
+                    Render();
+                }));
             sysBody.Children.Add(SwitchRow(L.T("Kalıntı bildirimleri", "Leftover notifications"), null, watcher.Settings.Notifications, on =>
             {
                 watcher.Settings = watcher.Settings with { Notifications = on };
@@ -631,6 +642,25 @@ public sealed partial class FlyoutWindow
                 sp.Children.Add(row);
                 into.Children.Add(SectionCard(null, sp));
             }
+
+            var mcpBody = new StackPanel();
+            mcpBody.Children.Add(Theme.Text(
+                L.T("Ajanların port, RAM boşluğu ve proje çakışması sorması için salt okunur yerel MCP (--mcp). Süreç kapatma yetkisi yoktur.",
+                    "Read-only local MCP (--mcp) so agents can check ports, RAM headroom and project conflicts. Never terminates processes."),
+                11, Theme.Secondary).With(t => t.TextWrapping = TextWrapping.Wrap));
+            var mcpExe = Environment.ProcessPath ?? "AgentBar.exe";
+            mcpBody.Children.Add(Button(L.T("MCP yapılandırmasını kopyala", "Copy MCP config"), () =>
+            {
+                try
+                {
+                    Clipboard.SetText(McpServer.ConfigSnippet(mcpExe));
+                    outcome = L.T("MCP JSON yapılandırması panoya kopyalandı.", "MCP JSON config copied to clipboard.");
+                }
+                catch (Exception e) { outcome = L.T("Kopyalanamadı: ", "Could not copy: ") + e.Message; }
+                Render();
+            }, Theme.Accent).With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-7, 4, 0, -2); }));
+            into.Children.Add(SectionCard(L.T("MCP sunucusu (salt okunur)", "MCP server (read-only)"), mcpBody));
+
             if (outcome != null && page == Page.Details) into.Children.Add(Note(outcome, Theme.Tertiary, 11));
         }
         if (detailsTab == DetailsTab.Ai) AiSection(into);

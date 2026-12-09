@@ -24,6 +24,7 @@ public static class Program
 
           AgentBar.exe             start the taskbar strip (one instance per user)
           AgentBar.exe --probe     scan once and print agent sessions, processes, memory and ports as JSON
+          AgentBar.exe --mcp       start the read-only stdio MCP server (ports, RAM headroom, project conflicts)
           AgentBar.exe --probe-wsl list agents inside running WSL distributions (read-only)
           AgentBar.exe --install-hook / --uninstall-hook   add or remove the Claude Code hook (Gemini CLI and Codex hooks are managed in Details > Hooks; settings files are backed up)
           AgentBar.exe --hook      agent hook receiver (Claude Code, Gemini CLI, Codex; reads the hook JSON on stdin)
@@ -46,6 +47,7 @@ public static class Program
         Log.CatchUnhandled();
         if (args.Length > 0 && args[0] == "--ctrl-c") return Actions.CtrlCHelper(args);
         if (args.Length > 0 && args[0] == "--hook") return Hooks.Receive(Console.In);
+        if (args.Length > 0 && args[0] == "--mcp") return McpServer.RunStdio(Version);
         if (args.Contains("--install-hook") || args.Contains("--uninstall-hook"))
         {
             Out().WriteLine(args.Contains("--install-hook") ? HookInstaller.Install(Environment.ProcessPath ?? "AgentBar.exe") : HookInstaller.Uninstall());

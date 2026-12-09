@@ -170,6 +170,7 @@ public sealed partial class FlyoutWindow
     {
         var idle = watcher.IdleFor(s.Key);
         var gpu = watcher.GpuFor(s);
+        var trend = watcher.TrendFor(s.Key);
         var exempt = AutoIdleTracker.IsExempt(s, watcher.Settings);
         var autoOn = watcher.Settings.AutoCloseIdle && watcher.Settings.AutoCloseServices;
         var key = "svc:" + s.Key;
@@ -195,9 +196,13 @@ public sealed partial class FlyoutWindow
         if (origin.Length > 0)
             titleBlock.Inlines.Add(new System.Windows.Documents.Run(origin) { FontSize = 11.5, Foreground = s.Launcher != null ? Theme.Secondary : Theme.Tertiary });
         top.Children.Add(titleBlock);
-        var ram = Theme.Text(L.Bytes(s.PrivateBytes), 12, Theme.Primary, FontWeights.SemiBold).With(t => { t.Margin = new Thickness(8, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; });
-        Grid.SetColumn(ram, 1);
-        top.Children.Add(ram);
+        var ramBox = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        if (trend is { Samples.Count: >= 3 })
+            ramBox.Children.Add(Theme.Sparkline(trend.Samples, trend.Growing ? Theme.Warn : Theme.Tertiary)
+                .With(x => x.Margin = new Thickness(0, 0, 6, 0)));
+        ramBox.Children.Add(Theme.Text(L.Bytes(s.PrivateBytes), 12, trend?.Growing == true ? Theme.Warn : Theme.Primary, FontWeights.SemiBold));
+        Grid.SetColumn(ramBox, 1);
+        top.Children.Add(ramBox);
         sp.Children.Add(top);
 
         // Status & context chips
@@ -219,12 +224,30 @@ public sealed partial class FlyoutWindow
         foreach (var p in s.Ports.Where(p => p.Proto == "tcp").OrderBy(p => p.Class == AddressClass.Loopback ? 1 : 0).ThenBy(p => p.Port).Take(3))
         {
             var loop = p.Class == AddressClass.Loopback;
-            var chip = Chip(loop ? $":{p.Port}" : L.T($"⚠ :{p.Port} ağa açık", $"⚠ :{p.Port} network"), loop ? Severity.Info : Severity.Warn);
-            if (!loop) chip.ToolTip = L.T("Tüm arayüzlerde ya da bir ağ adresinde dinliyor. Firewall durumu bilinmiyor.", "Listening on all interfaces or a network address. Firewall state unknown.");
-            chips.Children.Add(chip);
+            var url = Ports.LocalUrl(p.Port);
+            var text = loop ? $":{p.Port} ↗" : L.T($"⚠ :{p.Port} ağa açık ↗", $"⚠ :{p.Port} network ↗");
+            var tip = (url != null ? L.T($"Tarayıcıda aç: {url}", $"Open in browser: {url}") : "")
+                + (!loop ? L.T("\nTüm arayüzlerde ya da bir ağ adresinde dinliyor. Firewall durumu bilinmiyor.", "\nListening on all interfaces or a network address. Firewall state unknown.") : "");
+            chips.Children.Add(url != null
+                ? LinkChip(text, loop ? Severity.Info : Severity.Warn, () => Theme.Open(url), tip)
+                : Chip(text, loop ? Severity.Info : Severity.Warn));
         }
         if (gpu is { Vram: > 0 })
             chips.Children.Add(Chip($"VRAM {L.Bytes(gpu.Value.Vram)}", Severity.Info));
+        if (trend is { Growing: true })
+            chips.Children.Add(Chip($"↗ +{L.Bytes(trend.DeltaBytes)} / {PanelRows.Age(trend.Window)}", Severity.Warn));
+        foreach (var m in watcher.LoadedModels.Where(m => string.Equals(m.ServerId, s.Agent, StringComparison.OrdinalIgnoreCase)))
+        {
+            var label = $"🧠 {m.Name}" + (m.VramBytes > 0 ? $" · VRAM {L.Bytes(m.VramBytes)}" : "");
+            var chip = Chip(label, Severity.Info);
+            var tipParts = new List<string> { m.Name };
+            if (m.SizeBytes > 0) tipParts.Add(L.T($"Toplam boyut: {L.Bytes(m.SizeBytes)}", $"Total size: {L.Bytes(m.SizeBytes)}"));
+            if (m.VramBytes > 0) tipParts.Add($"VRAM: {L.Bytes(m.VramBytes)}");
+            if (m.ExpiresUtc is { } exp && exp > DateTime.UtcNow)
+                tipParts.Add(L.T($"Boşaltma: {PanelRows.Age(exp - DateTime.UtcNow)} sonra", $"Unloads in {PanelRows.Age(exp - DateTime.UtcNow)}"));
+            chip.ToolTip = string.Join("\n", tipParts);
+            chips.Children.Add(chip);
+        }
         if (exempt)
             chips.Children.Add(Chip(L.T("🛡 Korumalı", "🛡 Protected"), Severity.Info));
         else if (autoOn)
@@ -380,11 +403,26 @@ public sealed partial class FlyoutWindow
             foreach (var p in ports)
             {
                 var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 g.ColumnDefinitions.Add(new ColumnDefinition());
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                g.Children.Add(Theme.Text($":{p.Port}", 12, Theme.Primary, FontWeights.SemiBold).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+                var url = Ports.LocalUrl(p.Port);
+                if (url != null)
+                {
+                    var openPort = Button($":{p.Port} ↗", () => Theme.Open(url), Theme.Accent)
+                        .With(b =>
+                        {
+                            b.Padding = new Thickness(4, 1, 5, 1);
+                            b.Margin = new Thickness(-4, 0, 4, 0);
+                            b.ToolTip = L.T($"Tarayıcıda aç: {url}", $"Open in browser: {url}");
+                        });
+                    g.Children.Add(openPort);
+                }
+                else
+                {
+                    g.Children.Add(Theme.Text($":{p.Port}", 12, Theme.Primary, FontWeights.SemiBold).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.Margin = new Thickness(0, 0, 6, 0); }));
+                }
 
                 var loop = p.Class == AddressClass.Loopback;
                 var scope = Theme.Text(

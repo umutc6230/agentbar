@@ -133,6 +133,27 @@ public static class Theme
 
     public static void Open(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
 
+    /// Compact inline sparkline for memory trend history (needs >= 3 samples).
+    public static FrameworkElement Sparkline(IReadOnlyList<long> samples, Brush stroke, double width = 34, double height = 11)
+    {
+        var min = samples.Min();
+        var max = samples.Max();
+        var span = Math.Max(1.0, max - min);
+        var pts = new PointCollection(samples.Count);
+        for (var i = 0; i < samples.Count; i++)
+        {
+            var x = samples.Count == 1 ? width : (double)i / (samples.Count - 1) * width;
+            var y = max == min ? height / 2.0 : height - 1 - ((samples[i] - min) / span) * (height - 2);
+            pts.Add(new Point(x, y));
+        }
+        return new Polyline
+        {
+            Points = pts, Stroke = stroke, StrokeThickness = 1.4,
+            StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            Width = width, Height = height, VerticalAlignment = VerticalAlignment.Center,
+        };
+    }
+
     /// Smoothly rotating 240-degree arc spinner; phase-synced to TickCount64 so re-renders never stutter.
     public static FrameworkElement Spinner(double size, Brush brush)
     {

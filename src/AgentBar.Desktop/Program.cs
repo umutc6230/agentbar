@@ -30,6 +30,9 @@ public static class Program
                 case "--probe":
                     return RunProbe(settings);
 
+                case "--mcp":
+                    return McpServer.RunStdio(Version);
+
                 case "--hook":
                     Hooks.Receive(Console.In);
                     return 0;
@@ -73,6 +76,7 @@ public static class Program
             Usage:
               agentbar              Start the menu bar / system tray monitor
               agentbar --probe      Scan once and print redacted JSON to stdout
+              agentbar --mcp        Start the read-only stdio MCP server (ports, RAM headroom, conflicts)
               agentbar --hook       Hook receiver for Claude Code, Gemini CLI and Codex (hook JSON on stdin)
               agentbar --install-hook / --uninstall-hook
                                     Add or remove those hooks (settings files are backed up first)

@@ -14,7 +14,15 @@ public sealed class Watcher
     readonly CpuSampler cpu = new();
     readonly CancellationTokenSource stop = new();
     readonly ResidueTracker residues = new();
+    readonly MemoryTrendTracker trends = new();
     public CloseTracker Closer { get; }
+    public AttentionQueue Attention { get; } = new();
+
+    public IReadOnlyList<AttentionItem> AttentionItems =>
+        Last == null ? [] : Attention.Collect(Last, HookFor, IdleFor, DateTime.UtcNow);
+
+    public IReadOnlyList<LocalModelInfo> LoadedModels { get; private set; } = [];
+    public MemoryTrend? TrendFor(string key) => trends.Analyze(key, DateTime.UtcNow);
 
     public Watcher(Func<Action, Task> invokeOnUi, Action<Action> postToUi)
     {
@@ -46,6 +54,7 @@ public sealed class Watcher
         return hits.Count == 0 ? null : (Math.Min(100, hits.Sum(h => h.Util)), hits.Sum(h => h.Vram));
     }
     DateTime lastWsl = DateTime.MinValue;
+    DateTime lastModels = DateTime.MinValue;
 
     /// What Claude Code's hook last said about this session, if hooks are installed.
     /// A "Notification" stops counting as waiting once the session uses CPU again (the user answered); that saves
@@ -70,8 +79,11 @@ public sealed class Watcher
     /// Raised on the UI thread after every scan.
     public event Action? Changed;
     public event Action? AppearanceChanged;
+    public event Action? SettingsChanged;
     /// Set by the front end: re-reads its theme colours for the appearance setting.
     public Action<string?>? ReloadTheme { get; set; }
+
+    public void NotifySettingsChanged() => SettingsChanged?.Invoke();
 
     public void ApplyAppearance()
     {
@@ -121,6 +133,7 @@ public sealed class Watcher
             Dictionary<ProcId, HookState>? hooks = null;
             Dictionary<int, (double, long)>? gpuNow = null;
             IReadOnlyList<WslAgent>? wsl = null;
+            IReadOnlyList<LocalModelInfo>? models = null;
             string? error = null;
             try
             {
@@ -128,6 +141,13 @@ public sealed class Watcher
                 found = residues.Update(result, DateTime.UtcNow, Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase));
                 hooks = Hooks.Read(result.All);
                 gpuNow = gpu.Sample();
+                var hasModelServer = result.Sessions.Any(s => s.Agent is "ollama" or "lmstudio");
+                if (hasModelServer && DateTime.UtcNow - lastModels > TimeSpan.FromSeconds(10))
+                {
+                    lastModels = DateTime.UtcNow;
+                    models = LocalModels.Query(result);
+                }
+                else if (!hasModelServer) models = [];
                 if (Settings.Wsl && DateTime.UtcNow - lastWsl > TimeSpan.FromSeconds(30))
                 {
                     lastWsl = DateTime.UtcNow;
@@ -151,6 +171,7 @@ public sealed class Watcher
                     Residues = found ?? [];
                     HookStates = hooks ?? HookStates;
                     WslAgents = wsl ?? WslAgents;
+                    LoadedModels = models ?? LoadedModels;
                     var anyWorking = result.Sessions.Any(s => s.Kind == AgentKind.Agent && PanelRows.State(s, IdleFor(s.Key), HookFor(s)) == SessionState.Working);
                     awake.Set(Settings.KeepAwake && anyWorking);
                     LastOkUtc = result.AtUtc;
@@ -180,6 +201,7 @@ public sealed class Watcher
             if (active) a.LastActive = now;   // unknown CPU (first sample) is not activity
             a.Peak = Math.Max(a.Peak, s.PrivateBytes);
             activity[s.Key] = a;
+            trends.Record(s.Key, s.PrivateBytes, now);
         }
         foreach (var gone in activity.Keys.Where(k => !live.ContainsKey(k)).ToList())
         {
@@ -191,6 +213,8 @@ public sealed class Watcher
             }
             activity.Remove(gone);
         }
+        trends.Prune(live.Keys.ToHashSet());
+        Attention.Prune(scan);
         if (now - lastSave > TimeSpan.FromMinutes(1))
         {
             lastSave = now;
