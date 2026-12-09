@@ -30,14 +30,42 @@ ASSET="agentbar-${OS_TAG}-${ARCH_TAG}"
 VERSION="${1:-latest}"
 
 if [ "$VERSION" = "latest" ]; then
-  URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
+  BASE="https://github.com/${REPO}/releases/latest/download"
 else
-  URL="https://github.com/${REPO}/releases/download/${VERSION}/${ASSET}"
+  BASE="https://github.com/${REPO}/releases/download/${VERSION}"
+fi
+URL="${BASE}/${ASSET}"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA256="sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+  SHA256="shasum -a 256"
+else
+  echo "Need sha256sum or shasum to verify the download." >&2
+  exit 1
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+echo "Downloading ${ASSET} from ${URL}..."
+if ! curl -fSL "$URL" -o "$TMP_DIR/$ASSET"; then
+  echo "No ${ASSET} in this release. See https://github.com/${REPO}/releases or build from source (README)." >&2
+  exit 1
+fi
+curl -fsSL "${BASE}/SHA256SUMS.txt" -o "$TMP_DIR/SHA256SUMS.txt"
+
+# install only a file whose checksum the release lists
+# SHA256SUMS.txt is written on Windows (CRLF); a "*" before the name marks binary mode in some tools
+EXPECTED="$(awk -v f="$ASSET" '{ sub(/\r$/, ""); n = $2; sub(/^\*/, "", n); if (n == f) print tolower($1) }' "$TMP_DIR/SHA256SUMS.txt")"
+ACTUAL="$($SHA256 "$TMP_DIR/$ASSET" | awk '{ print tolower($1) }')"
+if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+  echo "Checksum mismatch for ${ASSET}: expected '${EXPECTED}', got '${ACTUAL}'. Nothing installed." >&2
+  exit 1
 fi
 
 mkdir -p "$INSTALL_DIR"
-echo "Downloading ${ASSET} from ${URL}..."
-curl -fSL "$URL" -o "$BIN_PATH"
+mv "$TMP_DIR/$ASSET" "$BIN_PATH"
 chmod +x "$BIN_PATH"
 
 echo "Installed AgentBar to ${BIN_PATH}"
