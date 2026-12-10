@@ -14,7 +14,7 @@ or ports outlived their session. Close what you no longer need, safely, with one
 ![.NET 8](https://img.shields.io/badge/.NET-8-512BD4?logo=dotnet&logoColor=white)
 ![WPF](https://img.shields.io/badge/UI-WPF-68217A)
 ![C#](https://img.shields.io/badge/C%23-12-239120?logo=csharp&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-173%20passing-2EA043)
+![Tests](https://img.shields.io/badge/tests-225%20passing-2EA043)
 ![No telemetry](https://img.shields.io/badge/telemetry-none-555555)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -53,24 +53,24 @@ Manager shows the processes but not **which agent session they belong to**. Agen
     <td align="center"><img src="docs/screenshots/panel-light.png" alt="AgentBar overview panel, light theme" width="300"></td>
   </tr>
   <tr>
-    <td align="center"><b>Agent sessions</b><br><sub>launcher, state and risk tags, process tree, close</sub></td>
+    <td align="center"><b>Agent sessions</b><br><sub>pixel load glow, launcher, tags, process tree, close</sub></td>
+    <td align="center"><b>Services and ports</b><br><sub>shared services, pixel load glow, listening ports</sub></td>
+    <td align="center"><b>Memory loads</b><br><sub>PC-wide RAM consumers grouped by app, closable filter</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/sessions.png" alt="Claude Code sessions with pixel load glow" width="300"></td>
+    <td align="center"><img src="docs/screenshots/services.png" alt="Services and ports card with pixel load glow" width="300"></td>
+    <td align="center"><img src="docs/screenshots/memory.png" alt="Memory loads card with pixel load glow" width="300"></td>
+  </tr>
+  <tr>
     <td align="center"><b>Idle sessions</b><br><sub>every agent in one list, closed with one confirmation</sub></td>
-    <td align="center"><b>Services and ports</b><br><sub>shared services, idle or active, listening ports</sub></td>
+    <td align="center"><b>Settings</b><br><sub>language, theme, pixel load glow, auto-close, protection</sub></td>
+    <td align="center"><b>Agent hooks &amp; MCP</b><br><sub>Claude Code, Gemini CLI, Codex, read-only --mcp</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/sessions.png" alt="Claude Code sessions with state tags" width="300"></td>
     <td align="center"><img src="docs/screenshots/idle-sessions.png" alt="Idle sessions across all agents" width="300"></td>
-    <td align="center"><img src="docs/screenshots/services.png" alt="Services and ports card" width="300"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>Settings</b><br><sub>language, theme, auto-close, protection</sub></td>
-    <td align="center"><b>Agent hooks</b><br><sub>Claude Code, Gemini CLI, Codex</sub></td>
-    <td align="center"><b>About</b></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/settings.png" alt="Settings tab" width="300"></td>
-    <td align="center"><img src="docs/screenshots/hooks.png" alt="Agent hooks tab" width="300"></td>
-    <td align="center"><img src="docs/screenshots/about.png" alt="About tab" width="300"></td>
+    <td align="center"><img src="docs/screenshots/settings.png" alt="Settings tab with pixel load glow toggle" width="300"></td>
+    <td align="center"><img src="docs/screenshots/hooks.png" alt="Agent hooks and MCP server tab" width="300"></td>
   </tr>
 </table>
 
@@ -89,8 +89,10 @@ Manager shows the processes but not **which agent session they belong to**. Agen
   open to the network, shared process, high memory, GPU load, process running as administrator, encoded
   PowerShell command, several sessions in one project.
 - **Leftovers.** Processes still alive 60 s after their agent session ended, with a relation score and reasons.
-- **Services and ports.** Ollama, LM Studio, an OpenCode server and the rest, idle or active, with every listening
-  port marked local-only or open to the network.
+- **Services and ports.** Ollama, LM Studio, an OpenCode server, desktop AI apps and MCP servers, idle or active,
+  with local model VRAM readouts, RAM growth sparklines and every listening port marked local-only or open to the network (click to open localhost ports in your browser).
+- **Memory loads.** PC-wide RAM consumers grouped by executable (`All` / `Closable` / `Non-agent`) with share-of-RAM bars, expandable PIDs and guarded close.
+- **Pixel load glow on cards.** Agent rows, session, idle, leftover, service and memory cards render a load-scaled Bayer pixel radial background (cool teal -> amber -> coral -> crimson) anchored to the RAM readout. Toggleable anytime under **Details > Settings > Display & language**.
 
 ### Act
 - **Close idle sessions.** One list for every agent; untick what to keep, confirm once. Each one is checked again
@@ -107,6 +109,8 @@ Manager shows the processes but not **which agent session they belong to**. Agen
   hooks stay; settings files are backed up first. Never on every tool call, so agents do not slow down.
 - **AI explanation** of a session through OpenRouter (free models work). Only names, states, port numbers and tags
   are sent.
+- **Read-only MCP server (`AgentBar --mcp`).** Exposes `get_memory_headroom`, `list_active_ports`, `check_project_conflicts` and `list_sessions` over stdio JSON-RPC so coding agents can inspect local state without touching processes. Copy the config snippet from **Details > Hooks**.
+- **Global quick-jump (`Ctrl+Alt+A`).** Focuses the next agent waiting for approval or finished with its turn.
 - **WSL** (read only), **every monitor**, **stay awake while an agent works**, **launch at login**, **your own
   agents** (`aider.exe=Aider`), **JSON / CSV export**, **Turkish and English UI**, **light and dark themes**.
 

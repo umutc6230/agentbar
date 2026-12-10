@@ -207,22 +207,30 @@ public sealed partial class FlyoutWindow : CardWindow
         var sessions = scan.Sessions.Where(s => s.Agent == agent && s.Kind == AgentKind.Agent).OrderByDescending(s => s.PrivateBytes).ToList();
         if (sessions.Count == 0) { into.Children.Add(Note(L.T("Bu ajandan açık oturum kalmadı.", "No sessions of this agent are left."))); return; }
         for (var i = 0; i < sessions.Count; i++)
-        {
-            if (i > 0) into.Children.Add(Hairline().With(h => h.Margin = new Thickness(12, 4, 12, 4)));
             into.Children.Add(SessionBlock(scan, sessions[i]));
-        }
     }
 
     FrameworkElement SessionBlock(ScanResult scan, SessionView s)
     {
-        var sp = new StackPanel { Margin = new Thickness(12, 4, 10, 2) };
+        var trend = watcher.TrendFor(s.Key);
+        var gpu = watcher.GpuFor(s);
+        var glowOn = watcher.Settings.PixelLoadGlow;
+        var load = glowOn ? LoadGlow.ForService(s, scan.System.TotalPhysical, gpu, trend, Theme.Light) : default;
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 7, 10, 6), Margin = new Thickness(10, 3, 10, 3),
+            Background = glowOn ? Theme.PixelRadialBackground(load) : Theme.Fg(0.035),
+            BorderBrush = glowOn ? Theme.LoadBorder(load) : Theme.Fg(0.08),
+            BorderThickness = new Thickness(1),
+        };
+        var sp = new StackPanel();
+        card.Child = sp;
         var top = new Grid();
         top.ColumnDefinitions.Add(new ColumnDefinition());
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var name = Theme.Text(s.Launcher is { } l ? $"{s.Name} · {l}" : s.Name, 12.5, Theme.Primary, FontWeights.SemiBold)
             .With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = s.Path; });
         top.Children.Add(name);
-        var trend = watcher.TrendFor(s.Key);
         var ramBox = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (trend is { Samples.Count: >= 3 })
         {
@@ -253,8 +261,8 @@ public sealed partial class FlyoutWindow : CardWindow
         }
         sp.Children.Add(tags);
 
-        if (ActiveJobBlock(s.Key) is { } jobBlock) { sp.Children.Add(jobBlock); return sp; }
-        if (planKey == s.Key && stage != Stage.None) { sp.Children.Add(ConfirmBlock()); return sp; }
+        if (ActiveJobBlock(s.Key) is { } jobBlock) { sp.Children.Add(jobBlock); return card; }
+        if (planKey == s.Key && stage != Stage.None) { sp.Children.Add(ConfirmBlock()); return card; }
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-7, 3, 0, 0) };
         var open = trees.Contains(s.Key);
@@ -306,7 +314,7 @@ public sealed partial class FlyoutWindow : CardWindow
                 },
             });
         if (open) sp.Children.Add(TreeBlock(s));
-        return sp;
+        return card;
     }
 
     FrameworkElement TreeBlock(SessionView s)
@@ -347,7 +355,17 @@ public sealed partial class FlyoutWindow : CardWindow
         foreach (var r in list)
         {
             var key = $"residue:{r.Proc.Pid}:{r.Proc.CreateTime}";
-            var sp = new StackPanel { Margin = new Thickness(12, 6, 10, 2) };
+            var glowOn = watcher.Settings.PixelLoadGlow;
+            var load = glowOn ? LoadGlow.ForBytes(r.Proc.PrivateBytes, scan.System.TotalPhysical, null, false, Theme.Light) : default;
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 7, 10, 6), Margin = new Thickness(10, 3, 10, 3),
+                Background = glowOn ? Theme.PixelRadialBackground(load) : Theme.Fg(0.035),
+                BorderBrush = glowOn ? Theme.LoadBorder(load, r.Score >= 70) : Theme.Fg(0.08),
+                BorderThickness = new Thickness(1),
+            };
+            var sp = new StackPanel();
+            card.Child = sp;
             var top = new Grid();
             top.ColumnDefinitions.Add(new ColumnDefinition());
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -372,7 +390,7 @@ public sealed partial class FlyoutWindow : CardWindow
                 b.HorizontalAlignment = HorizontalAlignment.Left;
                 sp.Children.Add(b);
             }
-            into.Children.Add(sp);
+            into.Children.Add(card);
         }
     }
 

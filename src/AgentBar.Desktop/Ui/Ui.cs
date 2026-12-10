@@ -1,5 +1,6 @@
 // Avalonia port of src/AgentBar/Ui.cs: the same colours, sizes and marks, so the panel looks the same on every OS.
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -7,6 +8,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Media.Immutable;
 using Avalonia.Platform;
 using Avalonia.Styling;
@@ -47,6 +49,47 @@ public static class Look
     public static IBrush Tint(IBrush brush, double alpha) => brush is ISolidColorBrush s
         ? Solid(Color.FromArgb((byte)Math.Clamp(alpha * 255, 0, 255), s.Color.R, s.Color.G, s.Color.B))
         : Fg(alpha);
+
+    static readonly Dictionary<(int Bucket, bool Light), IBrush> GlowCache = [];
+
+    /// Cached crisp pixel-matrix radial glow brush reflecting RAM/CPU/GPU load.
+    public static IBrush PixelRadialBackground(LoadSpec spec)
+    {
+        var key = (spec.Bucket, Light);
+        if (GlowCache.TryGetValue(key, out var cached)) return cached;
+
+        var quantized = LoadGlow.FromIntensity(spec.Bucket / 20.0, Light);
+        var pixels = LoadGlow.RenderBgra32(quantized, Light);
+        var bmp = new WriteableBitmap(
+            new PixelSize(LoadGlow.DefaultWidth, LoadGlow.DefaultHeight),
+            new Vector(96, 96),
+            PixelFormat.Bgra8888,
+            AlphaFormat.Premul);
+        using (var fb = bmp.Lock())
+        {
+            var srcStride = LoadGlow.DefaultWidth * 4;
+            if (fb.RowBytes == srcStride)
+                Marshal.Copy(pixels, 0, fb.Address, pixels.Length);
+            else
+                for (var y = 0; y < LoadGlow.DefaultHeight; y++)
+                    Marshal.Copy(pixels, y * srcStride, fb.Address + y * fb.RowBytes, srcStride);
+        }
+        var brush = new ImageBrush(bmp)
+        {
+            Stretch = Stretch.UniformToFill,
+            AlignmentX = AlignmentX.Right,
+            AlignmentY = AlignmentY.Top,
+        };
+        GlowCache[key] = brush;
+        return brush;
+    }
+
+    /// Subtle load-tinted border brush paired with PixelRadialBackground.
+    public static IBrush LoadBorder(LoadSpec spec, bool emphasized = false)
+    {
+        var (a, r, g, b) = LoadGlow.BorderColor(spec, Light, emphasized);
+        return Solid(Color.FromArgb(a, r, g, b));
+    }
 
     public static IBrush PanelBackground => Solid(Light ? Color.FromArgb(0xF0, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xF0, 0x24, 0x24, 0x27));
     public static IBrush PanelBorder => Light ? Fg(0.14) : Fg(0.22);

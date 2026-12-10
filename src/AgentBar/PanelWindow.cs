@@ -129,7 +129,7 @@ public abstract class CardWindow : System.Windows.Window
     }
 
     /// A clickable full-width row with a hover tint and a chevron.
-    public static Border Row(FrameworkElement content, Action click, bool chevron = true)
+    public static Border Row(FrameworkElement content, Action click, bool chevron = true, Brush? restBg = null, Brush? borderBrush = null)
     {
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition());
@@ -141,13 +141,27 @@ public abstract class CardWindow : System.Windows.Window
             Grid.SetColumn(c, 1);
             g.Children.Add(c);
         }
+        var bg = restBg ?? Brushes.Transparent;
         var b = new Border
         {
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(6, 0, 6, 0),
-            Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = g,
+            CornerRadius = new CornerRadius(borderBrush != null ? 7 : 6),
+            Padding = new Thickness(borderBrush != null ? 7 : 6, borderBrush != null ? 5 : 4, borderBrush != null ? 7 : 6, borderBrush != null ? 5 : 4),
+            Margin = new Thickness(6, borderBrush != null ? 2 : 0, 6, borderBrush != null ? 2 : 0),
+            Background = bg,
+            BorderBrush = borderBrush ?? Brushes.Transparent,
+            BorderThickness = new Thickness(borderBrush != null ? 1 : 0),
+            Cursor = Cursors.Hand, Child = g,
         };
-        b.MouseEnter += (_, _) => b.Background = Theme.Fg(0.07);
-        b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        if (restBg != null)
+        {
+            b.MouseEnter += (_, _) => b.BorderBrush = Theme.Fg(0.32);
+            b.MouseLeave += (_, _) => b.BorderBrush = borderBrush ?? Brushes.Transparent;
+        }
+        else
+        {
+            b.MouseEnter += (_, _) => b.Background = Theme.Fg(0.07);
+            b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        }
         BindAction(b, click);
         return b;
     }
@@ -178,6 +192,7 @@ public sealed class PanelWindow : CardWindow
             else { tick.Stop(); Flyout.Close(force: true); }
         };
         watcher.Changed += () => { if (IsVisible && !IsKeyboardFocusWithin) { Render(); Relayout?.Invoke(); } };
+        watcher.SettingsChanged += () => { if (IsVisible) { Render(); Relayout?.Invoke(); } };
         watcher.Closer.Changed += () => { if (IsVisible) { Render(); Relayout?.Invoke(); } };
     }
 
@@ -250,7 +265,7 @@ public sealed class PanelWindow : CardWindow
         if (agents.Count == 0)
             col.Children.Add(Theme.Text(L.T("Açık ajan yok.", "No agents running."), 12, Theme.Secondary).With(t => t.Margin = new Thickness(12, 2, 12, 6)));
         foreach (var g in agents.OrderByDescending(g => g.Sum(s => s.PrivateBytes)))
-            col.Children.Add(AgentRow(g.Key, g.ToList()));
+            col.Children.Add(AgentRow(g.Key, g.ToList(), scan.System.TotalPhysical));
 
         var idle = PanelRows.BulkIdle(scan, watcher.IdleFor, watcher.HookFor);
         if (agents.Count > 0)
@@ -617,7 +632,7 @@ public sealed class PanelWindow : CardWindow
         return sp;
     }
 
-    FrameworkElement AgentRow(string agent, List<SessionView> sessions)
+    FrameworkElement AgentRow(string agent, List<SessionView> sessions, long totalPhysical)
     {
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -647,9 +662,15 @@ public sealed class PanelWindow : CardWindow
         var c = Theme.Text(PanelRows.Cpu(cpu), 11.5, Theme.Secondary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
         Grid.SetColumn(c, 2);
         g.Children.Add(c);
-        var r = Theme.Text((growing ? "↗" : "") + L.Bytes(sessions.Sum(s => s.PrivateBytes)), 11.5, growing ? Theme.Warn : Theme.Primary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
+        var totalBytes = sessions.Sum(s => s.PrivateBytes);
+        var r = Theme.Text((growing ? "↗" : "") + L.Bytes(totalBytes), 11.5, growing ? Theme.Warn : Theme.Primary).With(t => { t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Center; });
         Grid.SetColumn(r, 3);
         g.Children.Add(r);
+        if (watcher.Settings.PixelLoadGlow)
+        {
+            var load = LoadGlow.ForBytes(totalBytes, totalPhysical, cpu, growing, Theme.Light);
+            return Row(g, () => Flyout.Open(FlyoutWindow.Page.Agent, agent), restBg: Theme.PixelRadialBackground(load), borderBrush: Theme.LoadBorder(load));
+        }
         return Row(g, () => Flyout.Open(FlyoutWindow.Page.Agent, agent));
     }
 

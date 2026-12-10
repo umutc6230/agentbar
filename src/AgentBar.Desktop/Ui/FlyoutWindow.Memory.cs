@@ -131,11 +131,14 @@ public sealed partial class FlyoutWindow
         var singleKey = singleProc != null ? MemoryProcKey(singleProc.Id) : null;
         var fill = g.ShareOfPhysical >= 0.15 ? Look.Hot : g.ShareOfPhysical >= 0.07 ? Look.Warn : Look.Accent;
 
+        var glowOn = watcher.Settings.PixelLoadGlow;
+        var load = glowOn ? LoadGlow.ForMemoryGroup(g, Look.Light) : default;
+
         var card = new Border
         {
             CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 7, 10, 6), Margin = new Thickness(10, 3, 10, 3),
-            Background = Look.Fg(0.035),
-            BorderBrush = g.ShareOfPhysical >= 0.15 ? Look.Tint(Look.Hot, 0.35) : Look.Fg(0.08),
+            Background = glowOn ? Look.PixelRadialBackground(load) : Look.Fg(0.035),
+            BorderBrush = glowOn ? Look.LoadBorder(load, g.ShareOfPhysical >= 0.15) : (g.ShareOfPhysical >= 0.15 ? Look.Tint(Look.Hot, 0.35) : Look.Fg(0.08)),
             BorderThickness = new Thickness(1),
         };
         var sp = new StackPanel();

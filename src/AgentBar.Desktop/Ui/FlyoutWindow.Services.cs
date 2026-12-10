@@ -182,11 +182,14 @@ public sealed partial class FlyoutWindow
         var autoOn = watcher.Settings.AutoCloseIdle && watcher.Settings.AutoCloseServices;
         var key = "svc:" + s.Key;
 
+        var glowOn = watcher.Settings.PixelLoadGlow;
+        var load = glowOn ? LoadGlow.ForService(s, scan.System.TotalPhysical, gpu, trend, Look.Light) : default;
+
         var card = new Border
         {
             CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 7, 10, 6), Margin = new Thickness(10, 3, 10, 3),
-            Background = Look.Fg(0.035),
-            BorderBrush = state == SessionState.Idle ? Look.Fg(0.16) : Look.Fg(0.08),
+            Background = glowOn ? Look.PixelRadialBackground(load) : Look.Fg(0.035),
+            BorderBrush = glowOn ? Look.LoadBorder(load, state == SessionState.Idle) : (state == SessionState.Idle ? Look.Fg(0.16) : Look.Fg(0.08)),
             BorderThickness = new Thickness(1),
         };
         var sp = new StackPanel();

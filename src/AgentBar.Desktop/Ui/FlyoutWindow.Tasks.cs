@@ -136,11 +136,14 @@ public sealed partial class FlyoutWindow
         var exempt = AutoIdleTracker.IsExempt(s, watcher.Settings);
         var hook = watcher.HookFor(s);
 
+        var glowOn = watcher.Settings.PixelLoadGlow;
+        var load = glowOn ? LoadGlow.ForService(s, scan.System.TotalPhysical, watcher.GpuFor(s), watcher.TrendFor(s.Key), Look.Light) : default;
+
         var card = new Border
         {
             CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 7, 10, 6), Margin = new Thickness(10, 3, 10, 3),
-            Background = on ? Look.Fg(0.055) : Look.Fg(0.025),
-            BorderBrush = on ? Look.Fg(0.22) : Look.Fg(0.08),
+            Background = glowOn ? Look.PixelRadialBackground(load) : (on ? Look.Fg(0.055) : Look.Fg(0.025)),
+            BorderBrush = glowOn ? Look.LoadBorder(load, on) : (on ? Look.Fg(0.22) : Look.Fg(0.08)),
             BorderThickness = new Thickness(1),
             Cursor = bulk == Bulk.None ? Cursors.Hand : Cursors.Arrow,
         };

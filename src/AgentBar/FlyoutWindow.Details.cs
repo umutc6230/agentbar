@@ -393,6 +393,17 @@ public sealed partial class FlyoutWindow
             appearanceBody.Children.Add(PreferenceRow(L.T("Tema", "Theme"), watcher.Settings.Appearance,
                 [(null, automatic), ("light", L.T("Açık", "Light")), ("dark", L.T("Koyu", "Dark"))],
                 (settings, value) => settings with { Appearance = value }));
+            appearanceBody.Children.Add(SwitchRow(
+                L.T("Kartlarda piksel yük vurgusu", "Pixel load glow on cards"),
+                L.T("Ajan, servis ve RAM kartlarında yüke göre piksel radyal arkaplan gösterir.",
+                    "Shows a load-based pixel radial background on agent, service and RAM cards."),
+                watcher.Settings.PixelLoadGlow, on =>
+                {
+                    watcher.Settings = watcher.Settings with { PixelLoadGlow = on };
+                    SaveSettings();
+                    watcher.NotifySettingsChanged();
+                    Render();
+                }));
             appearanceBody.Children.Add(SwitchRow(L.T("Tüm monitörlerde göster", "Show on every monitor"), null, watcher.Settings.AllMonitors, on =>
             {
                 watcher.Settings = watcher.Settings with { AllMonitors = on };

@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Microsoft.Win32;
 using ScrollTrack = System.Windows.Controls.Primitives.Track;
@@ -46,6 +47,39 @@ public static class Theme
         if (brush is SolidColorBrush s)
             return Solid(Color.FromArgb((byte)Math.Clamp(alpha * 255, 0, 255), s.Color.R, s.Color.G, s.Color.B));
         return Fg(alpha);
+    }
+
+    static readonly Dictionary<(int Bucket, bool Light), Brush> GlowCache = [];
+
+    /// Cached crisp pixel-matrix radial glow brush reflecting RAM/CPU/GPU load.
+    public static Brush PixelRadialBackground(LoadSpec spec)
+    {
+        var key = (spec.Bucket, Light);
+        if (GlowCache.TryGetValue(key, out var cached)) return cached;
+
+        var quantized = LoadGlow.FromIntensity(spec.Bucket / 20.0, Light);
+        var pixels = LoadGlow.RenderBgra32(quantized, Light);
+        var bmp = BitmapSource.Create(
+            LoadGlow.DefaultWidth, LoadGlow.DefaultHeight, 96, 96,
+            PixelFormats.Pbgra32, null, pixels, LoadGlow.DefaultWidth * 4);
+        bmp.Freeze();
+        var brush = new ImageBrush(bmp)
+        {
+            Stretch = Stretch.UniformToFill,
+            AlignmentX = AlignmentX.Right,
+            AlignmentY = AlignmentY.Top,
+        };
+        RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.NearestNeighbor);
+        brush.Freeze();
+        GlowCache[key] = brush;
+        return brush;
+    }
+
+    /// Subtle load-tinted border brush paired with PixelRadialBackground.
+    public static Brush LoadBorder(LoadSpec spec, bool emphasized = false)
+    {
+        var (a, r, g, b) = LoadGlow.BorderColor(spec, Light, emphasized);
+        return Solid(Color.FromArgb(a, r, g, b));
     }
 
     // shortcut: a flat translucent fill, not a live acrylic blur (DWM backdrops do not work on WPF layered windows).
