@@ -2,6 +2,10 @@ using System.Text.Json.Nodes;
 
 namespace AgentBar.Tests;
 
+[CollectionDefinition("isolated hook environment", DisableParallelization = true)]
+public class HookEnvironmentCollection { }
+
+[Collection("isolated hook environment")]
 public class P1Tests : IDisposable
 {
     readonly string dir = Path.Combine(Path.GetTempPath(), "agentbar-p1-" + Guid.NewGuid().ToString("N"));
@@ -100,10 +104,21 @@ public class P1Tests : IDisposable
     [Fact]
     public void HookReceiverNeverThrowsOnGarbage()
     {
-        Assert.Equal(0, Hooks.Receive(new StringReader("not json")));
-        Assert.Equal(0, Hooks.Receive(new StringReader("""{"hook_event_name":"Something"}""")));
-        // a real event but no claude.exe above the test runner: nothing written, no error
-        Assert.Equal(0, Hooks.Receive(new StringReader("""{"hook_event_name":"Notification","cwd":"C:\\x","message":"secret prompt text"}""")));
+        // A test runner launched from a coding agent can have a real agent ancestor.
+        var original = Environment.GetEnvironmentVariable("AGENTBAR_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("AGENTBAR_DATA_DIR", dir);
+            Assert.Equal(0, Hooks.Receive(new StringReader("not json")));
+            Assert.Equal(0, Hooks.Receive(new StringReader("""{"hook_event_name":"Something"}""")));
+            Assert.Equal(0, Hooks.Receive(new StringReader("""{"hook_event_name":"Notification","cwd":"C:\\x","message":"secret prompt text"}""")));
+            foreach (var file in Directory.EnumerateFiles(dir, "*.json", SearchOption.AllDirectories))
+                Assert.DoesNotContain("secret prompt text", File.ReadAllText(file));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AGENTBAR_DATA_DIR", original);
+        }
     }
 
     [Fact]
