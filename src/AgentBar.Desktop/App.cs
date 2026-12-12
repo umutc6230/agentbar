@@ -201,7 +201,9 @@ public sealed class App : Application
     {
         if (watcher?.Last is not { } scan || panel == null) return;
         var wa = WorkArea();
-        if (watcher.Settings.AutoCloseIdle && !toast.IsCountdownActive)
+        if (toast.IsCountdownActive && toast.CountdownItems.Any(i => !watcher.StillIdle(watcher.Last, i)))
+            toast.CancelCountdown();
+        if (watcher.Error == null && watcher.Settings.AutoCloseIdle && !toast.IsCountdownActive)
         {
             var idle = autoIdle.SelectCandidates(scan, watcher.Settings, watcher.IdleFor, watcher.HookFor, watcher.GpuFor, DateTime.UtcNow);
             if (idle.Count > 0)
@@ -216,7 +218,10 @@ public sealed class App : Application
         if (!watcher.Settings.Notifications || panel.IsVisible || toast.IsCountdownActive) return;
         var waiting = scan.Sessions.Where(s => watcher.HookFor(s)?.InputRequired == true)
             .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
-        if (!toast.OfferWaiting(waiting, TrayRect(), wa, onClick: () => JumpToAttention())) toast.Offer(watcher.Residues, TrayRect(), wa);
+        if (toast.OfferWaiting(waiting, TrayRect(), wa, onClick: () => JumpToAttention())) return;
+        if (watcher.History.NextGrowth(watcher.Last.Sessions, watcher.TrendFor) is { } growth)
+            toast.ShowInfo(L.T("Bellek kullanımı artıyor", "Memory usage rising"), growth, TrayRect(), wa);
+        else toast.Offer(watcher.Residues, TrayRect(), wa);
     }
 
     /// The same background run as the Windows strip: gentle close only, audited, results in the panel banner.
@@ -225,7 +230,6 @@ public sealed class App : Application
         if (watcher?.Last is not { } scan || items.Count == 0) return;
         var w = watcher;
         var list = items.ToList();
-        var protectedSet = w.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
         autoIdle.Snooze(list.Select(i => i.Session.Key), DateTime.UtcNow);
         var label = list.Count == 1 ? list[0].Session.Name : L.T($"{list.Count} boşta oturum", $"{list.Count} idle sessions");
         w.Closer.StartBulk("auto:idle", label, list.Count, progress =>
@@ -236,14 +240,10 @@ public sealed class App : Application
             {
                 var item = list[i];
                 progress(i, item.Session.Name);
-                var rootView = item.Session.Processes.FirstOrDefault(p => p.Pid == item.Session.RootPid) ?? item.Session.Processes.FirstOrDefault();
-                var root = rootView != null ? scan.All.FirstOrDefault(p => p.Id == rootView.Id) : null;
-                if (root == null) { skipped++; continue; }
-                var plan = Actions.Plan(root, $"auto-idle: {item.Session.Name}", item.Session.Key, scan, DateTime.UtcNow, protectedSet);
-                if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); continue; }
-                var (res, _) = Actions.Execute(plan, force: false, w.ScanBlocking, userProtected: protectedSet);
-                if (res is ActionResult.Success or ActionResult.Partial or ActionResult.AlreadyExited) ok++;
-                else { failed++; why.Add(res.ToString()); }
+                var (res, reason) = w.CloseIdle(item);
+                if (res == ActionResult.Success) ok++;
+                else if (res is ActionResult.Blocked or ActionResult.AlreadyExited) { skipped++; why.Add(reason); }
+                else { failed++; why.Add(reason); }
                 progress(i + 1, item.Session.Name);
             }
             return (ok, failed, skipped, why);

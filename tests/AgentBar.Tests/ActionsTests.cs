@@ -28,6 +28,18 @@ public class ResidueTests
     static readonly ProcInfo Esbuild = P(23, 22, 230, "esbuild.exe");
 
     [Fact]
+    public void DescendantMustStillBeOwnedAccessibleAndInTree()
+    {
+        var plan = new ActionPlan(Guid.NewGuid(), Claude, [Claude, Vite], [], "test", "c", DateTime.UtcNow.AddMinutes(1), null);
+        var scan = Scan([Claude, Cmd, Vite], S("c", AgentKind.Agent, Claude, Vite));
+        ProcDetail Read(ProcId _) => new("test", null, false);
+        Assert.NotNull(Actions.CheckTree(plan, scan, null, _ => new(null, null, true)));
+        Assert.NotNull(Actions.CheckTree(plan, scan, new HashSet<string> { Vite.Image }, Read));
+        Assert.NotNull(Actions.CheckTree(plan, Scan([Claude, Vite]), null, Read));
+        Assert.NotNull(Actions.CheckTree(plan, Scan([Claude, Cmd, Vite], S("other", AgentKind.Agent, Vite)), null, Read));
+    }
+
+    [Fact]
     public void LeftoverAppearsOnlyAfterTheGracePeriod()
     {
         var t = new ResidueTracker();

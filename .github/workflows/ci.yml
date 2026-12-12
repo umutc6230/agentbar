@@ -33,6 +33,11 @@ jobs:
       - run: dotnet build src/AgentBar.Desktop/AgentBar.Desktop.csproj -c Release
       - run: dotnet test tests/AgentBar.Core.Tests/AgentBar.Core.Tests.csproj -c Release
 
+      - name: Run native process and memory probe
+        run: dotnet run --project src/AgentBar.Desktop -c Release --no-build -- --probe > "$RUNNER_TEMP/agentbar-probe.json"
+      - name: Validate probe output
+        run: python3 -c 'import json,os; data=json.load(open(os.environ["RUNNER_TEMP"]+"/agentbar-probe.json")); assert data["system"]["TotalPhysical"] > 0 and isinstance(data["sessions"],list) and "commandline" not in str(data).lower()'
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-windows, build-unix]

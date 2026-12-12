@@ -243,8 +243,8 @@ public sealed partial class FlyoutWindow
         {
             case Bulk.Confirm:
                 var size = L.Bytes(chosen.Sum(s => s.PrivateBytes));
-                sp.Children.Add(Look.Text(L.T($"{chosen.Count} oturum ve açtıkları süreçler kapanacak ({size}). Önce nazik kapatma denenir, kapanmayan zorla kapatılır. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
-                    $"{chosen.Count} sessions and what they started will close ({size}). Gentle first, then forced. Unsaved work may be lost; this cannot be undone."),
+                sp.Children.Add(Look.Text(L.T($"{chosen.Count} oturum ve açtıkları süreçler kapanacak ({size}). Önce nazik kapatma denenir, zorla kapatma için ayrıca onay istenir. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
+                    $"{chosen.Count} sessions and what they started will close ({size}). Force close requires separate approval. Unsaved work may be lost; this cannot be undone."),
                     11, Look.Warn).With(t => t.TextWrapping = TextWrapping.Wrap));
                 var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, -6, -2) };
                 btns.Children.Add(Button(L.T("Vazgeç", "Cancel"), () => { bulk = Bulk.None; Render(); }));
@@ -294,10 +294,8 @@ public sealed partial class FlyoutWindow
                 if (!PanelRows.BulkIdle(fresh, watcher.IdleFor, watcher.HookFor).Any(x => x.Key == s.Key)) { skipped++; why.Add(L.T("yeniden çalışıyor", "working again")); continue; }
                 var p = Actions.Plan(root, $"{s.Name} PID {s.RootPid} (bulk idle)", s.Key, fresh, DateTime.UtcNow, protect);
                 if (p.Blocked != null) { skipped++; why.Add(p.Blocked); continue; }
-                var (r, _) = Actions.Execute(p, false, () => fresh, userProtected: protect);   // fresh is a moment old: one scan less per item
-                if (r == ActionResult.NeedsForce)
-                    (r, _) = Actions.Execute(p with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking, userProtected: protect);
-                if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++; else { failed++; why.Add(r.ToString()); }
+                var (r, detail) = watcher.Closer.GentleBulkItem(p, watcher.ScanBlocking, protect);
+                if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++; else { failed++; why.Add(detail); }
                 progress(i + 1, s.Name);
             }
             return (ok, failed, skipped, why);

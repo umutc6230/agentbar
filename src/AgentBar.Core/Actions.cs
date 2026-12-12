@@ -38,11 +38,19 @@ public static class Actions
     public static (ActionResult Result, string Detail) Execute(ActionPlan plan, bool force, Func<ScanResult> rescan, string? exe = null, ISet<string>? userProtected = null)
     {
         if (plan.Expired(DateTime.UtcNow)) return Log(plan, force, ActionResult.Expired, L.T("Planın süresi doldu", "The plan expired"));
-        if (ProcDetails.Read(plan.Target.Id) is not { AccessDenied: false } detail)
+        var detail = ProcDetails.Read(plan.Target.Id);
+        if (detail?.AccessDenied == true)
+            return Log(plan, force, ActionResult.Blocked, L.T("Erişim reddedildi", "Access denied"));
+        if (detail == null)
             return Log(plan, force, ActionResult.AlreadyExited, L.T("Süreç zaten kapanmış", "Already exited"));
         var scan = rescan();
-        if (Guard.Blocked(plan.Target, detail, scan, plan.SessionKey, userProtected) is { } why)
+        if (scan.All.All(p => p.Id != plan.Target.Id))
+            return Log(plan, force, ActionResult.Blocked, L.T("Hedef doğrulanamadı", "Cannot verify target"));
+        if (Guard.Blocked(plan.Target, ProcDetails.Read(plan.Target.Id), scan, plan.SessionKey, userProtected) is { } why)
             return Log(plan, force, ActionResult.Blocked, why);
+        if (plan.Expired(DateTime.UtcNow)) return Log(plan, force, ActionResult.Expired, "Expired");
+        if (CheckTree(plan, scan, userProtected, ProcDetails.Read) is { } reason)
+            return Log(plan, force, ActionResult.Blocked, reason);
         try { Audit.Write(new AuditEntry(DateTime.UtcNow, force ? "force-close" : "close", plan.Target.Image, plan.Target.Pid, plan.Target.CreateTime, "started", plan.Title)); }
         catch (Exception e) { return (ActionResult.Blocked, L.T("Denetim kaydı yazılamıyor, müdahale yapılmadı: ", "Audit log not writable, nothing done: ") + e.Message); }
 
@@ -54,14 +62,38 @@ public static class Actions
             return Log(plan, force, ActionResult.NeedsForce, L.T("5 sn içinde kapanmadı", "Did not close within 5 s"));
         }
         // bottom up, each node checked again by creation time
-        foreach (var p in plan.Tree.AsEnumerable().Reverse()) PlatformBackend.Current.ForceTerminate(p.Id);
+        foreach (var p in plan.Tree.Reverse())
+        {
+            if (ConsoleHost(p) || ProcDetails.Read(p.Id) == null) continue;
+            if (plan.Expired(DateTime.UtcNow)) return Log(plan, true, ActionResult.Expired, "Expired");
+            if (Guard.Blocked(p, ProcDetails.Read(p.Id), scan, plan.SessionKey, userProtected) is { } block)
+                return Log(plan, true, ActionResult.Blocked, block);
+            PlatformBackend.Current.ForceTerminate(p.Id);
+        }
         WaitGone(plan.Target.Id, TimeSpan.FromSeconds(2));
         return Finish(plan, force);
     }
 
+    // Console hosts belong in the Ctrl+C allow-list only, never in the force targets.
+    static bool ConsoleHost(ProcInfo p) => p.Image is "conhost.exe" or "OpenConsole.exe";
+
+    public static string? CheckTree(ActionPlan plan, ScanResult scan, ISet<string>? protect, Func<ProcId, ProcDetail?> read)
+    {
+        var descendants = new ProcTree(scan.All).Descendants(plan.Target.Id).ToDictionary(x => x.Id);
+        foreach (var node in plan.Tree.Where(n => n.Id != plan.Target.Id && !ConsoleHost(n)))
+        {
+            if (read(node.Id) is not { } detail) continue;
+            if (!descendants.TryGetValue(node.Id, out var live))
+                return L.T("Süreç ağacı değişti", "Process tree changed");
+            if (Guard.Blocked(live, detail, scan, plan.SessionKey, protect) is { } why)
+                return $"{live.Image} ({live.Pid}): {why}";
+        }
+        return null;
+    }
+
     static (ActionResult, string) Finish(ActionPlan plan, bool force)
     {
-        var left = plan.Tree.Where(p => ProcDetails.Read(p.Id) != null).ToList();
+        var left = plan.Tree.Where(p => !ConsoleHost(p) && ProcDetails.Read(p.Id) != null).ToList();
         return left.Count == 0
             ? Log(plan, force, ActionResult.Success, L.T("Kapandı", "Closed"))
             : ProcDetails.Read(plan.Target.Id) == null
@@ -126,6 +158,7 @@ public static class Actions
         {
             var list = new uint[64];
             var n = WinConsole.GetConsoleProcessList(list, (uint)list.Length);
+            if (n == 0 || n > list.Length) return 3;
             if (list.Take((int)n).Any(p => p != Environment.ProcessId && !allowed.Contains((int)p))) return 3;
             WinConsole.SetConsoleCtrlHandler(IntPtr.Zero, true);
             WinConsole.GenerateConsoleCtrlEvent(0, 0);

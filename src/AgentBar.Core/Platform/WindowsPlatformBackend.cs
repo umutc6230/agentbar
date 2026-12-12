@@ -33,7 +33,7 @@ public sealed class WindowsPlatformBackend : IPlatformBackend
     /// WM_CLOSE to the visible windows of the tree; without one, Ctrl+C through the helper.
     public bool RequestGentleClose(ProcId target, IReadOnlyList<ProcId> tree, string? helperExe = null)
     {
-        if (CloseWindows(tree.Select(p => p.Pid).ToHashSet())) return true;
+        if (CloseWindows(tree.ToDictionary(p => p.Pid))) return true;
         Actions.CtrlC(target, tree, helperExe);
         return true;
     }
@@ -55,13 +55,13 @@ public sealed class WindowsPlatformBackend : IPlatformBackend
     public bool OwnedByOtherUser(ProcId id) => false;
 
     /// Posts WM_CLOSE to the visible top-level windows of these processes; false when none has one.
-    static bool CloseWindows(ISet<int> pids)
+    static bool CloseWindows(Dictionary<int, ProcId> pids)
     {
         var any = false;
         EnumWindows((h, _) =>
         {
             GetWindowThreadProcessId(h, out var pid);
-            if (pids.Contains((int)pid) && IsWindowVisible(h)) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); any = true; }
+            if (pids.TryGetValue((int)pid, out var id) && IsWindowVisible(h) && ProcDetails.Read(id) is { AccessDenied: false }) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); any = true; }
             return true;
         }, IntPtr.Zero);
         return any;

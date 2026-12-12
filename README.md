@@ -7,14 +7,14 @@
 **See what your AI coding agents leave running, right on the Windows taskbar.**
 
 One glance shows which agents are open, how much memory they hold, which sessions sit idle and which processes
-or ports outlived their session. Close what you no longer need, safely, with one confirmation.
+or ports outlived their session. Close what you no longer need, with a separate confirmation for force close.
 
 [![Release](https://img.shields.io/github/v/release/umutc6230/agentbar?color=2DD4BF)](https://github.com/umutc6230/agentbar/releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?logo=windows&logoColor=white)
 ![.NET 8](https://img.shields.io/badge/.NET-8-512BD4?logo=dotnet&logoColor=white)
 ![WPF](https://img.shields.io/badge/UI-WPF-68217A)
 ![C#](https://img.shields.io/badge/C%23-12-239120?logo=csharp&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-225%20passing-2EA043)
+![Tests](https://img.shields.io/badge/tests-231%20passing-2EA043)
 ![No telemetry](https://img.shields.io/badge/telemetry-none-555555)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -63,7 +63,7 @@ Manager shows the processes but not **which agent session they belong to**. Agen
     <td align="center"><img src="docs/screenshots/memory.png" alt="Memory loads card with pixel load glow" width="300"></td>
   </tr>
   <tr>
-    <td align="center"><b>Idle sessions</b><br><sub>every agent in one list, closed with one confirmation</sub></td>
+    <td align="center"><b>Idle sessions</b><br><sub>every agent in one list, gentle close first</sub></td>
     <td align="center"><b>Settings</b><br><sub>language, theme, pixel load glow, auto-close, protection</sub></td>
     <td align="center"><b>Agent hooks &amp; MCP</b><br><sub>Claude Code, Gemini CLI, Codex, read-only --mcp</sub></td>
   </tr>
@@ -92,12 +92,14 @@ Manager shows the processes but not **which agent session they belong to**. Agen
 - **Services and ports.** Ollama, LM Studio, an OpenCode server, desktop AI apps and MCP servers, idle or active,
   with local model VRAM readouts, RAM growth sparklines and every listening port marked local-only or open to the network (click to open localhost ports in your browser).
 - **Memory loads.** PC-wide RAM consumers grouped by executable (`All` / `Closable` / `Non-agent`) with share-of-RAM bars, expandable PIDs and guarded close.
+- **History & projects.** Open Memory loads to see up to 180 in-memory system RAM/CPU samples over the last 15 minutes. Charts show the latest reading and observed range. Project totals use hook working folders, counting each process once per folder. Sessions without a folder are grouped separately.
+- **Memory growth alerts.** With notifications enabled, sustained growth triggers one notice per episode. Growth alone cannot establish a memory leak. After closing, the free RAM change is a system-wide measurement, including activity by other apps.
 - **Pixel load glow on cards.** Agent rows, session, idle, leftover, service and memory cards render a load-scaled Bayer pixel radial background (cool teal -> amber -> coral -> crimson) anchored to the RAM readout. Toggleable anytime under **Details > Settings > Display & language**.
 
 ### Act
-- **Close idle sessions.** One list for every agent; untick what to keep, confirm once. Each one is checked again
+- **Close idle sessions.** One list for every agent; untick what to keep and confirm a gentle close. Each force close needs its own approval. Each one is checked again
   right before it closes and the result says what was skipped and why.
-- **Auto-close with a countdown (optional).** Once a session passes your idle threshold, a card counts down with
+- **Auto-close with a countdown (optional).** Set a global threshold or override it per detected agent. Activity and eligibility are checked again before closing. Once a session passes your idle threshold, a card counts down with
   **Cancel** and **Close now**; Cancel snoozes it for 30 minutes. Only gentle closes, and never anything on your
   **Never auto-close** list.
 - **Close a service or a port's process** when you pick it on purpose.
@@ -187,7 +189,7 @@ dotnet publish src/AgentBar.Desktop -c Release -r linux-x64 --self-contained tru
 | AI key storage | DPAPI | `OPENROUTER_API_KEY` only | `OPENROUTER_API_KEY` only |
 | WSL agents, GPU column | yes | no | no |
 
-Linux and macOS builds are not yet tried on real machines; the panel was checked on Windows (same Avalonia code).
+CI builds, tests and runs a native read-only probe on Linux and macOS. Interactive desktop behavior still needs verification on both platforms.
 `AGENTBAR_DATA_DIR` points settings and the audit log at another folder, handy for trying a build next to the
 installed one.
 
@@ -293,11 +295,9 @@ agentbar/
 
 ## Privacy
 
-- **Local only.** No telemetry, no administrator rights. No network traffic unless you use the optional AI
-  explanation; then only to openrouter.ai, only when you ask, with `data_collection: deny`.
-- **No secrets read or kept.** Command lines are read in memory to recognise agents and never stored, logged,
-  printed or exported; anything that looks like a key is masked. Environment variables, credentials, prompts and
-  source code are never read.
+- **Local only.** No telemetry, no administrator rights. When Ollama or LM Studio is detected, AgentBar queries its local HTTP endpoint on 127.0.0.1 for loaded models. Optional AI model listing, tests and explanations contact OpenRouter on request. Explanations use data_collection deny.
+- **Command-line privacy.** Command lines are read in memory to recognise agents and never stored, logged,
+  printed or exported; anything that looks like a key is masked. The optional AI integration uses the configured API key or OPENROUTER_API_KEY. Hook records exclude prompts and source code.
 - **What the AI sees.** The agent name, state, process names, port numbers and tags. Never command lines, paths or
   project names.
 - **What is stored** in `%LOCALAPPDATA%\agentbar`: `settings.json`, `state.json` (session memory peaks, idle

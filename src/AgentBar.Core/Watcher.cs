@@ -15,6 +15,7 @@ public sealed class Watcher
     readonly CancellationTokenSource stop = new();
     readonly ResidueTracker residues = new();
     readonly MemoryTrendTracker trends = new();
+    public ResourceHistory History { get; } = new();
     public CloseTracker Closer { get; }
     public AttentionQueue Attention { get; } = new();
 
@@ -113,7 +114,36 @@ public sealed class Watcher
         lock (waitLock) wait?.Cancel();
     }
 
-    /// A fresh scan on the calling thread, for re-checking right before an action.
+    public bool StillIdle(ScanResult scan, AutoIdleCandidate item)
+    {
+        if (Error != null || DateTime.UtcNow - scan.AtUtc > TimeSpan.FromSeconds(15)) return false;
+        return new AutoIdleTracker().SelectCandidates(scan, Settings, IdleFor, HookFor, GpuFor, DateTime.UtcNow)
+            .Any(candidate => candidate.Session.Key == item.Session.Key);
+    }
+
+    // Called on the close worker. Re-sample CPU and hooks even when the countdown was accepted early.
+    public (ActionResult Result, string Detail) CloseIdle(AutoIdleCandidate item)
+    {
+        var scan = Scanner.Run(Settings.Signatures(), cpuIntervalMs: 400);
+        var session = scan.Sessions.FirstOrDefault(s => s.Key == item.Session.Key);
+        var rootId = item.Session.Processes.FirstOrDefault(p => p.Pid == item.Session.RootPid)?.Id;
+        var root = scan.All.FirstOrDefault(p => p.Id == rootId);
+        var skipped = (ActionResult.Blocked, L.T("Artık uygun değil", "No longer eligible"));
+        if (session == null || root == null || session.RootPid != root.Pid) return skipped;
+        var hooks = Hooks.Read(scan.All);
+        if (session.Processes.Any(p => hooks.TryGetValue(p.Id, out var h) &&
+            (h.InputRequired || h.AtUtc > DateTime.UtcNow.AddMinutes(-AutoIdleTracker.Threshold(Settings, session.Agent))))) return skipped;
+        bool eligible = false;
+        var settings = Settings;
+        ui(() => eligible = settings == Settings && StillIdle(scan, item) && Last != null && StillIdle(Last, item))
+            .GetAwaiter().GetResult();
+        if (!eligible) return skipped;
+        var protect = settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var plan = Actions.Plan(root, $"auto-idle: {session.Name}", session.Key, scan, DateTime.UtcNow, protect);
+        if (plan.Blocked != null || settings != Settings) return skipped;
+        return Actions.Execute(plan, false, () => scan, userProtected: protect);
+    }
+
     public ScanResult ScanBlocking() => Scanner.Run(Settings.Signatures(), cpu: new CpuSampler(), sessionPeaks: peaks);
 
     /// How long the session has used under 0.5 % CPU; null until it has been watched for a while.
@@ -166,6 +196,7 @@ public sealed class Watcher
                 if (result != null)
                 {
                     GpuByPid = gpuNow ?? GpuByPid;
+                    History.Record(result);
                     Track(result);
                     Last = result;
                     Residues = found ?? [];

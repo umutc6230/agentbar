@@ -11,6 +11,22 @@ public sealed class CloseTrackerTests
     }
 
     [Fact]
+    public void BulkForceNeedsSeparateApprovalAndKeepsOriginalDeadline()
+    {
+        var tracker = new CloseTracker();
+        tracker.QueueForce(FakePlan(ttl: TimeSpan.FromSeconds(-1)), "expired");
+        Assert.Empty(tracker.Snapshot());
+        var plan = FakePlan();
+        tracker.QueueForce(plan, "timeout");
+        tracker.QueueForce(plan, "duplicate");
+        var pending = Assert.Single(tracker.Snapshot());
+        Assert.Equal(CloseJobState.NeedsForce, pending.State);
+        Assert.Equal(plan, pending.PendingForcePlan);
+        tracker.Dismiss(pending.Id);
+        Assert.Null(tracker.ConfirmForce(pending.Id, (_, _) => throw new InvalidOperationException()));
+    }
+
+    [Fact]
     public async Task SingleClose_RunsInBackground_DeduplicatesAndCompletes()
     {
         var tracker = new CloseTracker();

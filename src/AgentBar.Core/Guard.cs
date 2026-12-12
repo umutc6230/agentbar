@@ -64,7 +64,7 @@ public static class Guard
         var serviceChosen = allowSession != null && owners.Any(s => s.Key == allowSession && s.Kind == AgentKind.Service);
         if (AlwaysProtected(p, userProtected, serviceChosen)) return L.T("Korumalı süreç (sistem, kabuk ya da paylaşılan araç)", "Protected process (system, shell or shared tool)");
         if (detail == null) return L.T("Süreç artık yok ya da başka bir süreç oldu", "The process is gone or is now a different process");
-        if (detail.AccessDenied) return L.T("Erişim yok (başka kullanıcı ya da yükseltilmiş)", "Access denied (another user or elevated)");
+        if (detail.AccessDenied || PlatformBackend.Current.IsElevated(p.Id)) return L.T("Erişim yok (başka kullanıcı ya da yükseltilmiş)", "Access denied (another user or elevated)");
         if (owners.Any(s => s.Kind == AgentKind.Service && s.Key != allowSession)) return L.T("Paylaşılan servise ait", "Belongs to a shared service");
         if (owners.Any(s => s.Key != allowSession)) return L.T("Başka canlı bir oturuma bağlı", "Belongs to another live session");
         return null;

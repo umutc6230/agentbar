@@ -15,7 +15,7 @@ namespace AgentBar.Desktop;
 
 public sealed partial class FlyoutWindow
 {
-    enum MemoryFilter { All, Closable, NonAgent }
+    enum MemoryFilter { All, Closable, NonAgent, History }
 
     MemoryFilter memFilter;
     readonly HashSet<string> memExpanded = new(StringComparer.OrdinalIgnoreCase);
@@ -41,6 +41,7 @@ public sealed partial class FlyoutWindow
                  {
                      (MemoryFilter.All, L.T($"Tümü ({all.Count})", $"All ({all.Count})")),
                      (MemoryFilter.Closable, L.T($"Kapatılabilir ({closableCount})", $"Closable ({closableCount})")),
+                     (MemoryFilter.History, L.T("Geçmiş ve projeler", "History & projects")),
                      (MemoryFilter.NonAgent, L.T($"Ajan dışı ({nonAgentCount})", $"Non-agent ({nonAgentCount})")),
                  })
         {
@@ -66,6 +67,31 @@ public sealed partial class FlyoutWindow
 
     void MemoryPage(ScanResult scan, StackPanel into)
     {
+        if (memFilter == MemoryFilter.History)
+        {
+            var h = watcher.History;
+            var charts = new StackPanel();
+            if (h.Cpu.Length < 2) charts.Children.Add(Note(L.T("Örnekler toplanıyor…", "Collecting samples…")));
+            else
+            {
+                charts.Children.Add(Look.Text($"RAM   {L.Bytes(h.Ram.Last())}   ·   {L.Bytes(h.Ram.Min())} – {L.Bytes(h.Ram.Max())}", 11, Look.Primary));
+                charts.Children.Add(Look.Sparkline(h.Ram, Look.Accent, 214, 34));
+                charts.Children.Add(Look.Text($"CPU   {h.Cpu.Last()/10d:0.0}%   ·   {h.Cpu.Min()/10d:0.0} – {h.Cpu.Max()/10d:0.0}%", 11, Look.Primary));
+                charts.Children.Add(Look.Sparkline(h.Cpu, Look.Warn, 214, 34));
+            }
+            into.Children.Add(SectionCard(L.T("Sistem", "System") + $" · {h.Window:mm\\:ss}", charts));
+            foreach (var project in ResourceHistory.Projects(scan, watcher.HookFor))
+            {
+                var name = project.Folder.Length == 0 ? L.T("Proje bilinmiyor", "Unknown project") : project.Folder;
+                var usage = new StackPanel();
+                usage.Children.Add(Note(name));
+                var cpu = project.Cpu is double value ? $"{value:0.0}%" : "—";
+                usage.Children.Add(Look.Text($"{L.Bytes(project.Bytes)}   ·   CPU {cpu}", 12, Look.Primary));
+                into.Children.Add(SectionCard(L.T($"{project.Sessions} oturum", $"{project.Sessions} sessions"), usage));
+            }
+            if (scan.Sessions.Count == 0) into.Children.Add(Note(L.T("Oturum yok", "No sessions")));
+            return;
+        }
         var protect = UserProtected();
         var all = PanelRows.MemoryHogs(scan, protect);
         var filtered = memFilter switch
@@ -270,8 +296,8 @@ public sealed partial class FlyoutWindow
         sp.Children.Add(Look.Text(L.T($"{DisplayAppName(g.Image)} kapatılsın mı?", $"Close {DisplayAppName(g.Image)}?"),
             12.5, Look.Primary, FontWeights.SemiBold));
         sp.Children.Add(Look.Text(L.T(
-            $"{memConfirmProcs.Count} süreç kapanacak ({bytes}). Önce nazik kapatma denenir, kapanmayan zorla kapatılır. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
-            $"{memConfirmProcs.Count} processes will close ({bytes}). Gentle first, then forced. Unsaved work may be lost; this cannot be undone."),
+            $"{memConfirmProcs.Count} süreç kapanacak ({bytes}). Önce nazik kapatma denenir, zorla kapatma için ayrıca onay istenir. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
+            $"{memConfirmProcs.Count} processes will close ({bytes}). Force close requires separate approval. Unsaved work may be lost; this cannot be undone."),
             11, Look.Warn).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 4, 0, 0); }));
 
         var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, -6, -2) };
@@ -352,21 +378,19 @@ public sealed partial class FlyoutWindow
                 if (ProcDetails.Read(p.Id) == null)
                 {
                     // Already exited (e.g. closed along with its parent window)
-                    ok++;
+                    skipped++;
                     progress(i + 1, label);
                     continue;
                 }
                 var fresh = watcher.ScanBlocking();
                 var live = fresh.All.FirstOrDefault(x => x.Id == p.Id);
-                if (live == null) { ok++; progress(i + 1, label); continue; }
+                if (live == null) { skipped++; progress(i + 1, label); continue; }
                 var sessionKey = FindOwningSessionKey(fresh, live.Id);
                 var plan = Actions.Plan(live, $"{live.Image} PID {live.Pid} (RAM)", sessionKey, fresh, DateTime.UtcNow, protect);
                 if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); progress(i + 1, label); continue; }
-                var (r, _) = Actions.Execute(plan, false, () => fresh, userProtected: protect);   // fresh is a moment old: one scan less per process
-                if (r == ActionResult.NeedsForce)
-                    (r, _) = Actions.Execute(plan with { ExpiresUtc = DateTime.UtcNow + ActionPlan.Ttl }, true, watcher.ScanBlocking, userProtected: protect);
+                var (r, detail) = watcher.Closer.GentleBulkItem(plan, watcher.ScanBlocking, protect);
                 if (r is ActionResult.Success or ActionResult.AlreadyExited) ok++;
-                else { failed++; why.Add(r.ToString()); }
+                else { failed++; why.Add(detail); }
                 progress(i + 1, label);
             }
             return (ok, failed, skipped, why);

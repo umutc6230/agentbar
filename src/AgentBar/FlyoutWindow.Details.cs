@@ -449,6 +449,26 @@ public sealed partial class FlyoutWindow
                         Render();
                     }));
                 autoBody.Children.Add(minRow);
+                var rules = watcher.Settings.IdleMinutesByAgent ?? new();
+                var agents = (watcher.Last?.Sessions.Select(s => s.Agent) ?? []).Union(rules.Keys).Order();
+                foreach (var id in agents)
+                {
+                    var value = rules.GetValueOrDefault(id);
+                    autoBody.Children.Add(Theme.Text(id, 11, Theme.Secondary));
+                    var options = new WrapPanel();
+                    foreach (var minutes in new[] { 0, 15, 30, 60, 120 })
+                        options.Children.Add(PillChip(minutes == 0 ? L.T("Genel", "Default") : L.T($"{minutes} dk", $"{minutes}m"),
+                            value == minutes, () =>
+                            {
+                                var updated = new Dictionary<string, int>(rules);
+                                if (minutes == 0) updated.Remove(id);
+                                else updated[id] = minutes;
+                                watcher.Settings = watcher.Settings with { IdleMinutesByAgent = updated };
+                                SaveSettings();
+                                Render();
+                            }));
+                    autoBody.Children.Add(options);
+                }
 
                 autoBody.Children.Add(Theme.Text(L.T("Geri sayım süresi", "Countdown duration"), 11, Theme.Secondary).With(t => t.Margin = new Thickness(0, 5, 0, 1)));
                 var secRow = new WrapPanel();

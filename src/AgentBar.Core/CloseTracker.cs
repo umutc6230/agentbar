@@ -24,6 +24,19 @@ public sealed record CloseJob(
 /// bulk idle sessions, and auto-idle) independently of any window's lifetime.
 public sealed class CloseTracker
 {
+    static long? Available()
+    {
+        try { return SystemMemory.Read().AvailablePhysical; }
+        catch (Exception) { return null; } // Measurement must not interfere with closing.
+    }
+
+    static string MemoryChange(long? before)
+    {
+        if (before == null || Available() is not { } after) return "";
+        var delta = after - before.Value;
+        return L.T(" · Boş RAM ", " · Free RAM ") + (delta >= 0 ? "+" : "−") + L.Bytes(Math.Abs(delta));
+    }
+
     public static readonly TimeSpan DoneTtl = TimeSpan.FromSeconds(6);
 
     readonly object gate = new();
@@ -94,6 +107,7 @@ public sealed class CloseTracker
 
         Task.Run(() =>
         {
+            var before = Available();
             (ActionResult result, string detail) outcome;
             try { outcome = executor(plan, force); }
             catch (Exception e) { outcome = (ActionResult.Failed, e.GetBaseException().Message); }
@@ -101,7 +115,7 @@ public sealed class CloseTracker
             var now = DateTime.UtcNow;
             if (outcome.result == ActionResult.NeedsForce)
             {
-                var freshPlan = plan with { ExpiresUtc = now + ActionPlan.Ttl };
+                var freshPlan = plan;
                 Update(job.Id, j => j with
                 {
                     State = CloseJobState.NeedsForce,
@@ -113,6 +127,7 @@ public sealed class CloseTracker
             else
             {
                 var ok = outcome.result is ActionResult.Success or ActionResult.AlreadyExited;
+                if (outcome.result is ActionResult.Success or ActionResult.Partial) outcome.detail += MemoryChange(before);
                 var msg = ok
                     ? L.T($"✓ {label}: {outcome.detail}", $"✓ {label}: {outcome.detail}")
                     : L.T($"⚠ {label}: {outcome.detail}", $"⚠ {label}: {outcome.detail}");
@@ -130,6 +145,27 @@ public sealed class CloseTracker
         });
 
         return job;
+    }
+
+    // Bulk items use the same explicit second step as a single close.
+    public (ActionResult Result, string Detail) GentleBulkItem(ActionPlan plan, Func<ScanResult> scan, ISet<string> protect)
+    {
+        var outcome = Actions.Execute(plan, false, scan, userProtected: protect);
+        if (outcome.Result == ActionResult.NeedsForce) QueueForce(plan, outcome.Detail);
+        return outcome;
+    }
+
+    public void QueueForce(ActionPlan plan, string reason)
+    {
+        var key = $"pending:{plan.Target.Pid}:{plan.Target.CreateTime}";
+        var now = DateTime.UtcNow;
+        lock (gate)
+        {
+            if (plan.Expired(now) || jobs.Any(j => j.TargetKey == key && j.State is CloseJobState.Running or CloseJobState.NeedsForce)) return;
+            jobs.Add(new CloseJob(Guid.NewGuid(), key, plan.Title, CloseJobState.NeedsForce,
+                1, 0, null, reason, plan, now, now));
+        }
+        Notify();
     }
 
     /// Runs the user-confirmed second step (TerminateProcess) for a job currently in NeedsForce state.
@@ -173,6 +209,7 @@ public sealed class CloseTracker
 
         Task.Run(() =>
         {
+            var before = Available();
             int ok = 0, failed = 0, skipped = 0;
             List<string> why;
             try
@@ -191,6 +228,7 @@ public sealed class CloseTracker
             var summary = L.T(
                 $"✓ {ok} kapandı" + (failed > 0 ? $" · ⚠ {failed} kapanmadı" : "") + (skipped > 0 ? $" · {skipped} atlandı" : ""),
                 $"✓ {ok} closed" + (failed > 0 ? $" · ⚠ {failed} failed" : "") + (skipped > 0 ? $" · {skipped} skipped" : ""))
+                + (ok > 0 ? MemoryChange(before) : "")
                 + (why.Count > 0 ? "\n" + string.Join("\n", why.GroupBy(w => w).Select(g => $"{g.Count()} × {g.Key}")) : "");
 
             var now = DateTime.UtcNow;

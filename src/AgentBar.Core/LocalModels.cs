@@ -8,7 +8,7 @@ public sealed record LocalModelInfo(string ServerId, string ServerName, string N
 
 public static class LocalModels
 {
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMilliseconds(800) };
+    static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }) { Timeout = TimeSpan.FromMilliseconds(800) };
 
     /// Queries localhost endpoints for Ollama and LM Studio if those services are present in the scan.
     /// Never reaches external networks and never blocks the scan on failure.

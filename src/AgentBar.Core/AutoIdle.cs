@@ -41,6 +41,10 @@ public sealed class AutoIdleTracker
         return scan.Endpoints.Any(e => !e.IsListener && e.Proto == Proto.Tcp && pids.Contains(e.Pid));
     }
 
+    public static int Threshold(Settings settings, string agent) =>
+        Math.Clamp(settings.IdleMinutesByAgent?.GetValueOrDefault(agent, settings.AutoCloseIdleMinutes)
+            ?? settings.AutoCloseIdleMinutes, 5, 1440);
+
     /// Selects idle sessions eligible for a countdown close prompt.
     public List<AutoIdleCandidate> SelectCandidates(
         ScanResult scan,
@@ -51,7 +55,6 @@ public sealed class AutoIdleTracker
         DateTime nowUtc)
     {
         if (!settings.AutoCloseIdle) return [];
-        var threshold = TimeSpan.FromMinutes(Math.Clamp(settings.AutoCloseIdleMinutes, 5, 1440));
         var result = new List<AutoIdleCandidate>();
 
         foreach (var k in snoozedUntil.Where(kv => kv.Value <= nowUtc).Select(kv => kv.Key).ToList())
@@ -61,7 +64,8 @@ public sealed class AutoIdleTracker
         {
             if (s.Kind == AgentKind.Service && !settings.AutoCloseServices) continue;
             if (snoozedUntil.ContainsKey(s.Key)) continue;
-            if (IsExempt(s, settings)) continue;
+            if (IsExempt(s, settings) || s.Cpu is null or > 0.5 || gpuFor(s) is { Util: > 1 }) continue;
+            var threshold = TimeSpan.FromMinutes(Threshold(settings, s.Agent));
             if (hookFor(s)?.InputRequired == true) continue;
             if (s.Kind == AgentKind.Service && IsServiceBusy(s, scan, gpuFor(s))) continue;
 

@@ -520,7 +520,7 @@ public sealed class PanelWindow : CardWindow
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(Theme.Text(firstLine, 11.5, Theme.Primary, FontWeights.Medium)
-                .With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; t.ToolTip = done.Outcome; }));
+                .With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextWrapping = TextWrapping.Wrap; t.ToolTip = done.Outcome; }));
             var close = Button("✕", () => watcher.Closer.Dismiss(done.Id), Theme.Secondary)
                 .With(b => { b.Padding = new Thickness(5, 1, 5, 1); b.Margin = new Thickness(4, 0, 0, 0); });
             Grid.SetColumn(close, 1);

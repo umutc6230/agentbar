@@ -22,6 +22,56 @@ public class AutoIdleTests
     }
 
     [Fact]
+    public void AgentOverrideNeverOverridesActivityOrMissingCpu()
+    {
+        var s = MakeSession("c", "claude", "Claude", AgentKind.Agent, 20, "claude.exe");
+        var settings = Settings.Default with { AutoCloseIdle = true, IdleMinutesByAgent = new() { ["claude"] = 15 } };
+        List<AutoIdleCandidate> Eligible(SessionView row) => new AutoIdleTracker().SelectCandidates(
+            MakeScan([row]), settings, _ => TimeSpan.FromMinutes(20), _ => null, _ => null, DateTime.UtcNow);
+        Assert.Single(Eligible(s));
+        Assert.Empty(Eligible(s with { Agent = "codex" }));
+        Assert.Empty(Eligible(s with { Cpu = 5 }));
+        Assert.Empty(Eligible(s with { Cpu = null }));
+    }
+
+    [Fact]
+    public void HistoryIsBoundedAndSkipsUnknownCpu()
+    {
+        var scan = MakeScan([]);
+        var h = new ResourceHistory();
+        h.Record(scan with { System = scan.System with { Cpu = null } });
+        Assert.Empty(h.Cpu);
+        for (int i = 0; i < 200; i++) h.Record(scan with { AtUtc = scan.AtUtc.AddSeconds(i) });
+        Assert.Equal(180, h.Cpu.Length);
+        h.Record(scan with { AtUtc = scan.AtUtc.AddHours(1) });
+        Assert.Equal(8_000_000_000, Assert.Single(h.Ram));
+        Assert.Equal(50, Assert.Single(h.Cpu));
+    }
+
+    [Fact]
+    public void FolderGroupingDeduplicatesProcessesAndPreservesUnknown()
+    {
+        var s = MakeSession("one", "agent", "Agent", AgentKind.Agent, 101, "agent.exe");
+        var scan = MakeScan([s, s with { Key = "two" }]);
+        var project = Assert.Single(ResourceHistory.Projects(scan, _ => new("Stop", "/work/a", scan.AtUtc)));
+        Assert.Equal(2, project.Sessions);
+        Assert.Equal(s.PrivateBytes, project.Bytes);
+        Assert.Equal(2, ResourceHistory.Projects(scan, row => row.Key == "one" ? null : new("Stop", "/work/a", scan.AtUtc)).Count());
+    }
+
+    [Fact]
+    public void GrowthNotifiesOnceUntilRecovery()
+    {
+        var h = new ResourceHistory();
+        var s = MakeSession("one", "agent", "Agent", AgentKind.Agent, 101, "agent.exe");
+        MemoryTrend Growth(string _) => new(512L << 20, TimeSpan.FromMinutes(5), 102, true, []);
+        Assert.NotNull(h.NextGrowth([s], Growth));
+        Assert.Null(h.NextGrowth([s], Growth));
+        Assert.Null(h.NextGrowth([s], _ => null));
+        Assert.NotNull(h.NextGrowth([s], Growth));
+    }
+
+    [Fact]
     public void Disabled_ReturnsNoCandidates()
     {
         var tracker = new AutoIdleTracker();

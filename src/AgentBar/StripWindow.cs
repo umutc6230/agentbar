@@ -114,7 +114,9 @@ public sealed class StripWindow : System.Windows.Window
         {
             if (!Primary || !IsVisible || watcher.Last == null) return;   // one notice, not one per screen
             var wa = MonitorWorkArea();
-            if (watcher.Settings.AutoCloseIdle && !toast.IsCountdownActive)
+            if (toast.IsCountdownActive && toast.CountdownItems.Any(i => !watcher.StillIdle(watcher.Last, i)))
+                toast.CancelCountdown();
+            if (watcher.Error == null && watcher.Settings.AutoCloseIdle && !toast.IsCountdownActive)
             {
                 var idleCandidates = autoIdle.SelectCandidates(
                     watcher.Last, watcher.Settings, watcher.IdleFor, watcher.HookFor, watcher.GpuFor, DateTime.UtcNow);
@@ -130,7 +132,10 @@ public sealed class StripWindow : System.Windows.Window
             if (!watcher.Settings.Notifications || Panel.IsVisible || toast.IsCountdownActive) return;
             var waiting = watcher.Last.Sessions.Where(s => watcher.HookFor(s)?.InputRequired == true)
                 .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
-            if (!toast.OfferWaiting(waiting, StripRect(), wa, onClick: () => JumpToAttention())) toast.Offer(watcher.Residues, StripRect(), wa);
+            if (toast.OfferWaiting(waiting, StripRect(), wa, onClick: () => JumpToAttention())) return;
+            if (watcher.History.NextGrowth(watcher.Last.Sessions, watcher.TrendFor) is { } growth)
+                toast.ShowInfo(L.T("Bellek kullanımı artıyor", "Memory usage rising"), growth, StripRect(), wa);
+            else toast.Offer(watcher.Residues, StripRect(), wa);
         };
         if (Primary) SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { watcher.ApplyAppearance(); });
     }
@@ -220,7 +225,6 @@ public sealed class StripWindow : System.Windows.Window
         var scan = watcher.Last;
         if (scan == null || items.Count == 0) return;
         var list = items.ToList();
-        var protectedSet = watcher.Settings.ProtectedImages.ToHashSet(StringComparer.OrdinalIgnoreCase);
         // Snooze first so a process that needs force-close does not re-trigger the countdown immediately.
         autoIdle.Snooze(list.Select(i => i.Session.Key), DateTime.UtcNow);
         var label = list.Count == 1 ? list[0].Session.Name : L.T($"{list.Count} boşta oturum", $"{list.Count} idle sessions");
@@ -232,14 +236,10 @@ public sealed class StripWindow : System.Windows.Window
             {
                 var item = list[i];
                 progress(i, item.Session.Name);
-                var rootView = item.Session.Processes.FirstOrDefault(p => p.Pid == item.Session.RootPid) ?? item.Session.Processes.FirstOrDefault();
-                var root = rootView != null ? scan.All.FirstOrDefault(p => p.Id == rootView.Id) : null;
-                if (root == null) { skipped++; continue; }
-                var plan = Actions.Plan(root, $"auto-idle: {item.Session.Name}", item.Session.Key, scan, DateTime.UtcNow, protectedSet);
-                if (plan.Blocked != null) { skipped++; why.Add(plan.Blocked); continue; }
-                var (res, _) = Actions.Execute(plan, force: false, watcher.ScanBlocking, userProtected: protectedSet);
-                if (res is ActionResult.Success or ActionResult.Partial or ActionResult.AlreadyExited) ok++;
-                else { failed++; why.Add(res.ToString()); }
+                var (res, reason) = watcher.CloseIdle(item);
+                if (res == ActionResult.Success) ok++;
+                else if (res is ActionResult.Blocked or ActionResult.AlreadyExited) { skipped++; why.Add(reason); }
+                else { failed++; why.Add(reason); }
                 progress(i + 1, item.Session.Name);
             }
             return (ok, failed, skipped, why);
