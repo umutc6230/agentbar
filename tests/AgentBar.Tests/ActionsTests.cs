@@ -144,6 +144,15 @@ public class ActionsTests : IDisposable
             var scan = ScanOnly(null!);
             var target = scan.All.Single(p => p.Pid == child.Id);
             var plan = Actions.Plan(target, "test", null, scan, DateTime.UtcNow);
+            // Hosted Windows runners launch elevated children. Even our fixture must be refused there.
+            if (Security.IsElevated(child.Id))
+            {
+                Assert.NotNull(plan.Blocked);
+                Assert.Equal(ActionResult.Blocked, Actions.Execute(plan, force: true, () => ScanOnly(target)).Result);
+                Assert.False(child.HasExited);
+                Assert.DoesNotContain(Audit.Read(), entry => entry.Pid == child.Id && entry.Result == "started");
+                return;
+            }
             Assert.Null(plan.Blocked);
             var (r, _) = Actions.Execute(plan, force: true, () => ScanOnly(target));
             Assert.Equal(ActionResult.Success, r);
@@ -211,6 +220,15 @@ public class ActionsTests : IDisposable
             var scan = ScanOnly(null!);
             var target = scan.All.Single(p => p.Pid == child.Id);
             var plan = Actions.Plan(target, "test", null, scan, DateTime.UtcNow);
+            // Hosted Windows runners launch elevated children. Even our fixture must be refused there.
+            if (Security.IsElevated(child.Id))
+            {
+                Assert.NotNull(plan.Blocked);
+                Assert.Equal(ActionResult.Blocked, Actions.Execute(plan, force: false, () => ScanOnly(target)).Result);
+                Assert.False(child.HasExited);
+                Assert.DoesNotContain(Audit.Read(), entry => entry.Pid == child.Id && entry.Result == "started");
+                return;
+            }
             var exe = Path.Combine(AppContext.BaseDirectory, "AgentBar.exe");
             var (r, _) = Actions.Execute(plan, force: false, () => scan, exe);
             // a process whose ancestor was started in a new process group inherits "ignore Ctrl+C" (the test
