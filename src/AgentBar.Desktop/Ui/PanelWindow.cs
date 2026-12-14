@@ -217,7 +217,7 @@ public sealed class PanelWindow : CardWindow
     public Action? Relayout { get; set; }
 
     /// Optional active auto-close countdown running in the background after its toast auto-hid.
-    public Func<(int Count, int SecondsLeft, string Summary, Action Cancel, Action ConfirmNow)?>? ActiveCountdown { get; set; }
+    public Func<(int Count, int SecondsLeft, long ReclaimableBytes, string Summary, Action Cancel, Action ConfirmNow)?>? ActiveCountdown { get; set; }
 
     /// Called when the user clicks the quick-jump attention banner in the panel.
     public Action<AttentionItem>? JumpToSession { get; set; }
@@ -288,11 +288,18 @@ public sealed class PanelWindow : CardWindow
         if (agents.Count > 0)
         {
             // always here, so the one place to close idle sessions is easy to find; empty list explains why
-            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            var line = new Grid();
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             line.Children.Add(Look.Text(L.T($"Boştaki oturumlar ({idle.Count})", $"Idle sessions ({idle.Count})"), 12,
-                idle.Count > 0 ? Look.Hot : Look.Secondary, FontWeights.SemiBold));
+                idle.Count > 0 ? Look.Hot : Look.Secondary, FontWeights.SemiBold).With(t => t.VerticalAlignment = VerticalAlignment.Center));
             if (idle.Count > 0)
-                line.Children.Add(Look.Text($"  {L.Bytes(idle.Sum(s => s.PrivateBytes))}", 11.5, Look.Secondary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+            {
+                var gain = Look.Text(L.T($"~{L.Bytes(PanelRows.ReclaimableBytes(idle))} kazanılır", $"~{L.Bytes(PanelRows.ReclaimableBytes(idle))} to free"), 11, Look.Secondary)
+                    .With(t => { t.Margin = new Thickness(6, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; });
+                Grid.SetColumn(gain, 1);
+                line.Children.Add(gain);
+            }
             col.Children.Add(Row(line, () => Flyout.Open(FlyoutWindow.Page.Idle, null)).With(r => r.Margin = new Thickness(6, 2, 6, 0)));
         }
         if (watcher.WslAgents.Count > 0)
@@ -413,9 +420,11 @@ public sealed class PanelWindow : CardWindow
             BorderThickness = new Thickness(1),
         };
         var sp = new StackPanel();
+        var ramTip = PanelRows.ReclaimRamLabel(cd.ReclaimableBytes) + " · " + cd.Summary;
         sp.Children.Add(Look.Text(
-            L.T($"⏱ {cd.Count} boşta oturum · {cd.SecondsLeft} sn", $"⏱ {cd.Count} idle session(s) · {cd.SecondsLeft} s"),
-            11.5, Look.Warn, FontWeights.SemiBold).With(t => ToolTip.SetTip(t, cd.Summary)));
+            L.T($"⏱ {cd.Count} boşta oturum · ~{L.Bytes(cd.ReclaimableBytes)} · {cd.SecondsLeft} sn",
+                $"⏱ {cd.Count} idle session(s) · ~{L.Bytes(cd.ReclaimableBytes)} · {cd.SecondsLeft} s"),
+            11.5, Look.Warn, FontWeights.SemiBold).With(t => ToolTip.SetTip(t, ramTip)));
         var actions = new Grid { Margin = new Thickness(0, 2, -4, -1) };
         actions.ColumnDefinitions.Add(new ColumnDefinition());
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

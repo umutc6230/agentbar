@@ -73,6 +73,36 @@ public static class PanelRows
                 && hook?.Invoke(s)?.InputRequired != true)
             .OrderByDescending(s => idleFor(s.Key)).ToList();
 
+    /// Estimated private RAM freed if these sessions close (each shared process counted once).
+    public static long ReclaimableBytes(IEnumerable<SessionView> sessions)
+    {
+        var seen = new HashSet<ProcId>();
+        long sum = 0;
+        foreach (var s in sessions)
+        {
+            if (s.Processes.Count == 0)
+            {
+                sum += Math.Max(0, s.PrivateBytes);
+                continue;
+            }
+            foreach (var p in s.Processes)
+                if (seen.Add(p.Id))
+                    sum += Math.Max(0, p.PrivateBytes);
+        }
+        return sum;
+    }
+
+    /// Concise estimate of RAM that will be reclaimed, with system RAM percentage when >= 1%.
+    public static string ReclaimRamLabel(long bytes, long totalPhysical = 0)
+    {
+        var safe = Math.Max(0, bytes);
+        var size = L.Bytes(safe);
+        var pct = totalPhysical > 0 ? (int)Math.Round(100.0 * safe / totalPhysical) : 0;
+        return pct >= 1
+            ? L.T($"~{size} RAM kazanılır (%{pct})", $"~{size} RAM to free ({pct}%)")
+            : L.T($"~{size} RAM kazanılır", $"~{size} RAM to free");
+    }
+
     /// Risk tags for one live session, worst first, so the user can judge before closing it.
     public static List<(string Text, Severity Sev)> Tags(SessionView s, TimeSpan? idle, HookState? hook = null, int sameProject = 0,
         (double Util, long Vram)? gpu = null, MemoryTrend? trend = null)

@@ -117,10 +117,14 @@ public sealed class ToastWindow : CardWindow
             .With(t => t.TextWrapping = TextWrapping.Wrap);
         sp.Children.Add(countdownTitle);
 
+        var ramGain = PanelRows.ReclaimRamLabel(PanelRows.ReclaimableBytes(candidates.Select(c => c.Session)));
+        sp.Children.Add(Theme.Text(ramGain, 11.5, Theme.Primary, FontWeights.SemiBold)
+            .With(t => t.Margin = new Thickness(0, 3, 0, 0)));
+
         var summary = string.Join(", ", candidates.Take(3).Select(c => $"{c.Session.Name} ({(int)c.IdleFor.TotalMinutes} {L.T("dk", "m")})"));
         if (candidates.Count > 3) summary += $" +{candidates.Count - 3}";
         sp.Children.Add(Theme.Text(summary, 11, Theme.Secondary)
-            .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 3, 0, 8); }));
+            .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 2, 0, 8); }));
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(ActionPill(L.T("İptal", "Cancel"), Theme.Secondary, () => FinishCountdown(confirmed: false)));

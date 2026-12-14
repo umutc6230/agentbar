@@ -74,11 +74,12 @@ public sealed partial class FlyoutWindow
         var activeServices = services.Where(s => !idleKeys.Contains(s.Key)).OrderByDescending(s => s.PrivateBytes).ToList();
         var closableIdle = idleServices.Where(s => !AutoIdleTracker.IsExempt(s, watcher.Settings)).ToList();
 
-        into.Children.Add(ServiceSummaryCard(services, idleServices, activeServices, closableIdle));
+        into.Children.Add(ServiceSummaryCard(services, idleServices, activeServices, closableIdle, scan.System.TotalPhysical));
 
         if (idleServices.Count > 0)
         {
-            into.Children.Add(Caps(L.T($"Boşta ({idleServices.Count})", $"Idle ({idleServices.Count})")).With(t => t.Margin = new Thickness(12, 6, 12, 2)));
+            var idleRam = L.Bytes(PanelRows.ReclaimableBytes(idleServices));
+            into.Children.Add(Caps(L.T($"Boşta ({idleServices.Count} · {idleRam})", $"Idle ({idleServices.Count} · {idleRam})")).With(t => t.Margin = new Thickness(12, 6, 12, 2)));
             foreach (var s in idleServices) into.Children.Add(ServiceCard(scan, s, SessionState.Idle));
         }
 
@@ -91,7 +92,7 @@ public sealed partial class FlyoutWindow
         }
     }
 
-    Control ServiceSummaryCard(List<SessionView> all, List<SessionView> idle, List<SessionView> active, List<SessionView> closableIdle)
+    Control ServiceSummaryCard(List<SessionView> all, List<SessionView> idle, List<SessionView> active, List<SessionView> closableIdle, long totalPhysical)
     {
         var box = new Border
         {
@@ -108,10 +109,18 @@ public sealed partial class FlyoutWindow
             ? L.T($"{idle.Count} boşta · {active.Count} aktif", $"{idle.Count} idle · {active.Count} active")
             : L.T($"{all.Count} servis çalışıyor", $"{all.Count} services running");
         top.Children.Add(Look.Text(summaryText, 12, idle.Count > 0 ? Look.Warn : Look.Primary, FontWeights.SemiBold));
-        var ram = Look.Text(L.Bytes(all.Sum(s => s.PrivateBytes)), 11.5, Look.Secondary);
+        var ram = Look.Text(L.Bytes(PanelRows.ReclaimableBytes(all)), 11.5, Look.Secondary);
         Grid.SetColumn(ram, 1);
         top.Children.Add(ram);
         sp.Children.Add(top);
+
+        var svcJob = watcher.Closer.FindLatestByKey(SvcBulkKey);
+        var closableGain = closableIdle.Count > 0
+            ? PanelRows.ReclaimRamLabel(PanelRows.ReclaimableBytes(closableIdle), totalPhysical)
+            : null;
+        if (closableGain != null && svcBulk == Bulk.None && svcJob == null)
+            sp.Children.Add(Look.Text(closableGain, 11.5, Look.Accent, FontWeights.SemiBold)
+                .With(t => t.Margin = new Thickness(0, 3, 0, 0)));
 
         var st = watcher.Settings;
         var autoOn = st.AutoCloseIdle && st.AutoCloseServices;
@@ -123,7 +132,6 @@ public sealed partial class FlyoutWindow
         sp.Children.Add(Look.Text(autoLine, 11, autoOn ? Look.Accent : Look.Tertiary)
             .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 3, 0, 0); }));
 
-        var svcJob = watcher.Closer.FindLatestByKey(SvcBulkKey);
         if (svcJob is { State: CloseJobState.Running })
         {
             var status = svcJob.CurrentItem is { } cur
@@ -142,9 +150,10 @@ public sealed partial class FlyoutWindow
         }
         if (svcBulk == Bulk.Confirm)
         {
+            var gain = PanelRows.ReclaimRamLabel(PanelRows.ReclaimableBytes(svcBulkTargets), totalPhysical);
             var names = string.Join(", ", svcBulkTargets.Select(s => $"{s.Name} ({L.Bytes(s.PrivateBytes)})"));
-            sp.Children.Add(Look.Text(L.T($"{svcBulkTargets.Count} boştaki servis kapatılacak: {names}. Önce nazik kapatma denenir, zorla kapatma için ayrıca onay istenir.",
-                $"{svcBulkTargets.Count} idle services will close: {names}. Force close requires separate approval."), 11, Look.Warn)
+            sp.Children.Add(Look.Text(L.T($"{svcBulkTargets.Count} boştaki servis kapatılacak · {gain}: {names}. Önce nazik kapatma denenir, zorla kapatma için ayrıca onay istenir.",
+                $"{svcBulkTargets.Count} idle services will close · {gain}: {names}. Force close requires separate approval."), 11, Look.Warn)
                 .With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 6, 0, 0); }));
             var confirmBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 5, -6, 0) };
             confirmBtns.Children.Add(Button(L.T("Vazgeç", "Cancel"), () => { svcBulk = Bulk.None; Render(); }));
@@ -168,7 +177,7 @@ public sealed partial class FlyoutWindow
                 svcBulkTargets = closableIdle;
                 svcBulk = Bulk.Confirm;
                 Render();
-            }, Look.Hot, !Holding));
+            }, Look.Hot, !Holding).With(b => ToolTip.SetTip(b, closableGain)));
         sp.Children.Add(actions);
         return box;
     }

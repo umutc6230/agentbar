@@ -41,6 +41,7 @@ public sealed class App : Application
                 JumpToSession = item => JumpToAttention(item),
                 ActiveCountdown = () => toast.IsCountdownActive
                     ? (toast.CountdownItems.Count, toast.CountdownSecondsLeft,
+                        PanelRows.ReclaimableBytes(toast.CountdownItems.Select(i => i.Session)),
                         string.Join(", ", toast.CountdownItems.Take(2).Select(i => i.Session.Name)),
                         toast.CancelCountdown, toast.ConfirmCountdownNow)
                     : null,

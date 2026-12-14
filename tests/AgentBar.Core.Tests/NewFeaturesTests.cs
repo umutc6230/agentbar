@@ -293,4 +293,42 @@ public sealed class NewFeaturesTests
         Assert.Equal(@"C:\Tools\AgentBar.exe", server.GetProperty("command").GetString());
         Assert.Equal("--mcp", server.GetProperty("args")[0].GetString());
     }
+
+    // --- 4. Idle close RAM reclaim estimate ---
+
+    [Fact]
+    public void ReclaimableBytes_CountsSharedProcessesOnceAndFallsBackWhenEmpty()
+    {
+        var shared = new ProcessView(900, 1, 5000, "node.exe", 0.0, 300L << 20, 300L << 20, true);
+        var own1 = new ProcessView(901, 1, 5001, "claude.exe", 0.0, 200L << 20, 200L << 20, false);
+        var own2 = new ProcessView(902, 1, 5002, "codex.exe", 0.0, 400L << 20, 400L << 20, false);
+        var s1 = new SessionView("k1", "claude-code", "Claude Code", AgentKind.Agent, false, 901, DateTime.UtcNow, null, 0.0, 500L << 20, 500L << 20, [own1, shared], []);
+        var s2 = new SessionView("k2", "codex", "Codex", AgentKind.Agent, false, 902, DateTime.UtcNow, null, 0.0, 700L << 20, 700L << 20, [own2, shared], []);
+        var synthetic = new SessionView("k3", "gemini", "Gemini", AgentKind.Agent, false, 903, DateTime.UtcNow, null, 0.0, 100L << 20, 100L << 20, [], []);
+
+        // 200 + 300 (once) + 400 = 900 MiB, not 1200 MiB
+        Assert.Equal(900L << 20, PanelRows.ReclaimableBytes([s1, s2]));
+        Assert.Equal(1000L << 20, PanelRows.ReclaimableBytes([s1, s2, synthetic]));
+        Assert.Equal(0L, PanelRows.ReclaimableBytes([]));
+    }
+
+    [Fact]
+    public void ReclaimRamLabel_FormatsBytesAndOptionalPercentageInBothLanguages()
+    {
+        try
+        {
+            L.Configure("tr");
+            Assert.Equal("~1.5G RAM kazanılır (%9)", PanelRows.ReclaimRamLabel((long)(1.5 * (1L << 30)), 16L << 30));
+            Assert.Equal("~64M RAM kazanılır", PanelRows.ReclaimRamLabel(64L << 20, 32L << 30));
+            Assert.Equal("~512M RAM kazanılır", PanelRows.ReclaimRamLabel(512L << 20));
+
+            L.Configure("en");
+            Assert.Equal("~1.5G RAM to free (9%)", PanelRows.ReclaimRamLabel((long)(1.5 * (1L << 30)), 16L << 30));
+            Assert.Equal("~64M RAM to free", PanelRows.ReclaimRamLabel(64L << 20, 32L << 30));
+        }
+        finally
+        {
+            L.Configure(null);
+        }
+    }
 }

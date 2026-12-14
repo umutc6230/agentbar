@@ -42,7 +42,7 @@ public sealed partial class FlyoutWindow
                     bulkSkip.Add(session.Key);
 
         var chosen = bulk == Bulk.Confirm ? bulkTargets : all.Where(s => !bulkSkip.Contains(s.Key)).ToList();
-        into.Children.Add(IdleSummaryCard(all, chosen));
+        into.Children.Add(IdleSummaryCard(all, chosen, scan.System.TotalPhysical));
 
         var idleJob = watcher.Closer.FindLatestByKey(IdleBulkKey);
         if (all.Count == 0 && idleJob == null)
@@ -69,10 +69,10 @@ public sealed partial class FlyoutWindow
         foreach (var s in all)
             into.Children.Add(IdleSessionCard(scan, s, bulk == Bulk.Confirm || !bulkSkip.Contains(s.Key)));
 
-        into.Children.Add(IdleActionCard(chosen));
+        into.Children.Add(IdleActionCard(chosen, scan.System.TotalPhysical));
     }
 
-    Control IdleSummaryCard(List<SessionView> all, List<SessionView> chosen)
+    Control IdleSummaryCard(List<SessionView> all, List<SessionView> chosen, long totalPhysical)
     {
         var box = new Border
         {
@@ -91,11 +91,15 @@ public sealed partial class FlyoutWindow
         top.Children.Add(Look.Text(title, 12, all.Count > 0 ? Look.Warn : Look.Primary, FontWeights.SemiBold));
         if (all.Count > 0)
         {
-            var ram = Look.Text(L.Bytes(all.Sum(s => s.PrivateBytes)), 11.5, Look.Secondary);
+            var ram = Look.Text(L.Bytes(PanelRows.ReclaimableBytes(all)), 11.5, Look.Secondary);
             Grid.SetColumn(ram, 1);
             top.Children.Add(ram);
         }
         sp.Children.Add(top);
+
+        if (chosen.Count > 0 && bulk == Bulk.None && watcher.Closer.FindLatestByKey(IdleBulkKey) == null)
+            sp.Children.Add(Look.Text(PanelRows.ReclaimRamLabel(PanelRows.ReclaimableBytes(chosen), totalPhysical), 11.5, Look.Accent, FontWeights.SemiBold)
+                .With(t => t.Margin = new Thickness(0, 3, 0, 0)));
 
         var st = watcher.Settings;
         var limit = PanelRows.Age(PanelRows.BulkIdleAfter);
@@ -211,7 +215,7 @@ public sealed partial class FlyoutWindow
         return card;
     }
 
-    Control IdleActionCard(List<SessionView> chosen)
+    Control IdleActionCard(List<SessionView> chosen, long totalPhysical)
     {
         var box = new Border
         {
@@ -239,12 +243,13 @@ public sealed partial class FlyoutWindow
             sp.Children.Add(Button(L.T("Tamam", "OK"), () => watcher.Closer.Dismiss(idleJob.Id)).With(b => { b.HorizontalAlignment = HorizontalAlignment.Right; b.Margin = new Thickness(0, 4, -6, 0); }));
             return box;
         }
+        var chosenBytes = PanelRows.ReclaimableBytes(chosen);
         switch (bulk)
         {
             case Bulk.Confirm:
-                var size = L.Bytes(chosen.Sum(s => s.PrivateBytes));
-                sp.Children.Add(Look.Text(L.T($"{chosen.Count} oturum ve açtıkları süreçler kapanacak ({size}). Önce nazik kapatma denenir, zorla kapatma için ayrıca onay istenir. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
-                    $"{chosen.Count} sessions and what they started will close ({size}). Force close requires separate approval. Unsaved work may be lost; this cannot be undone."),
+                var gain = PanelRows.ReclaimRamLabel(chosenBytes, totalPhysical);
+                sp.Children.Add(Look.Text(L.T($"{chosen.Count} oturum ve açtıkları süreçler kapanacak · {gain}. Önce nazik kapatma denenir, zorla kapatma için ayrıca onay istenir. Kaydedilmemiş iş kaybolabilir, geri alınamaz.",
+                    $"{chosen.Count} sessions and what they started will close · {gain}. Force close requires separate approval. Unsaved work may be lost; this cannot be undone."),
                     11, Look.Warn).With(t => t.TextWrapping = TextWrapping.Wrap));
                 var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, -6, -2) };
                 btns.Children.Add(Button(L.T("Vazgeç", "Cancel"), () => { bulk = Bulk.None; Render(); }));
@@ -255,11 +260,12 @@ public sealed partial class FlyoutWindow
                 var row = new Grid();
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var freed = L.Bytes(chosen.Sum(s => s.PrivateBytes));
+                var freed = L.Bytes(chosenBytes);
                 row.Children.Add(Look.Text(chosen.Count > 0
-                        ? L.T($"{chosen.Count} seçili · {freed} boşalır", $"{chosen.Count} selected · frees {freed}")
+                        ? L.T($"{chosen.Count} seçili · ~{freed} RAM kazanılır", $"{chosen.Count} selected · ~{freed} RAM to free")
                         : L.T("Kapatmak için oturum seç", "Select sessions to close"),
-                    11.5, chosen.Count > 0 ? Look.Primary : Look.Tertiary).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+                    11.5, chosen.Count > 0 ? Look.Primary : Look.Tertiary, chosen.Count > 0 ? FontWeights.Medium : FontWeights.Normal)
+                    .With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextWrapping = TextWrapping.Wrap; }));
                 var closeBtn = Button(L.T("Kapat...", "Close..."), () => { bulkTargets = chosen; bulk = Bulk.Confirm; Render(); }, Look.Hot, chosen.Count > 0 && !Holding)
                     .With(b => b.Margin = new Thickness(6, 0, -6, 0));
                 Grid.SetColumn(closeBtn, 1);
