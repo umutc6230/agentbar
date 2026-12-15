@@ -55,7 +55,8 @@ public abstract class CardWindow : System.Windows.Window
         Card.MaxHeight = max;
         var root = (FrameworkElement)Content;
         root.Measure(new Size(Width, double.PositiveInfinity));
-        return root.DesiredSize.Height;
+        // Ceil + 1 DIP absorbs HiDPI window pixel rounding so fitting content never spawns a 1 px scroll bar.
+        return Math.Min(max + 2 * Shadow, Math.Ceiling(root.DesiredSize.Height) + 1);
     }
 
     public static FrameworkElement Hairline() => new Rectangle { Height = 0.5, Fill = Theme.Fg(0.12) };

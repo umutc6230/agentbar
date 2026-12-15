@@ -4,11 +4,14 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using ScrollTrack = System.Windows.Controls.Primitives.Track;
 using WpfPath = System.Windows.Shapes.Path;
@@ -86,26 +89,77 @@ public static class Theme
     public static Brush PanelBackground => Solid(Light ? Color.FromArgb(0xF0, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xF0, 0x24, 0x24, 0x27));
     public static Brush PanelBorder => Light ? Fg(0.14) : Fg(0.22);
 
+    internal const double ScrollBarHitWidth = 9;
+    internal const double ScrollPillRestWidth = 2.0;
+    internal const double ScrollPillHoverWidth = 4.0;
+
     internal static void StyleScrolling(ScrollViewer viewer)
     {
-        viewer.Loaded += (_, _) =>
+        if (SystemParameters.HighContrast) return;
+
+        viewer.Template = OverlayScrollViewerTemplate();
+        viewer.Loaded += (_, _) => WireOverlayScrollBar(viewer);
+        if (viewer.IsLoaded) WireOverlayScrollBar(viewer);
+    }
+
+    static ControlTemplate OverlayScrollViewerTemplate()
+    {
+        var grid = new FrameworkElementFactory(typeof(Grid));
+        grid.SetValue(Panel.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+
+        var presenter = new FrameworkElementFactory(typeof(ScrollContentPresenter), "PART_ScrollContentPresenter");
+        presenter.SetValue(ScrollContentPresenter.CanContentScrollProperty, new TemplateBindingExtension(ScrollViewer.CanContentScrollProperty));
+        presenter.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ContentControl.ContentProperty));
+        presenter.SetValue(ContentPresenter.ContentTemplateProperty, new TemplateBindingExtension(ContentControl.ContentTemplateProperty));
+        presenter.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(Control.PaddingProperty));
+        grid.AppendChild(presenter);
+
+        var bar = new FrameworkElementFactory(typeof(ScrollBar), "PART_VerticalScrollBar");
+        bar.SetValue(ScrollBar.OrientationProperty, Orientation.Vertical);
+        bar.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right);
+        bar.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Stretch);
+        bar.SetValue(Panel.ZIndexProperty, 1);
+        bar.SetValue(FrameworkElement.WidthProperty, ScrollBarHitWidth);
+        bar.SetValue(FrameworkElement.MinWidthProperty, 0.0);
+        bar.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 6, 1.0, 6));
+        bar.SetValue(FrameworkElement.CursorProperty, Cursors.Arrow);
+        bar.SetValue(Control.BackgroundProperty, Brushes.Transparent);
+        bar.SetValue(RangeBase.MinimumProperty, 0.0);
+        bar.SetValue(RangeBase.MaximumProperty, new TemplateBindingExtension(ScrollViewer.ScrollableHeightProperty));
+        bar.SetValue(ScrollBar.ViewportSizeProperty, new TemplateBindingExtension(ScrollViewer.ViewportHeightProperty));
+        bar.SetValue(UIElement.VisibilityProperty, new TemplateBindingExtension(ScrollViewer.ComputedVerticalScrollBarVisibilityProperty));
+        bar.SetBinding(RangeBase.ValueProperty, new Binding("VerticalOffset")
         {
-            if (!SystemParameters.HighContrast &&
-                viewer.Template.FindName("PART_VerticalScrollBar", viewer) is ScrollBar bar)
-            {
-                bar.Style = ScrollBarStyle();
-                bar.Width = 10;
-                bar.MinWidth = 0;
-            }
-        };
+            Mode = BindingMode.OneWay,
+            RelativeSource = new RelativeSource(RelativeSourceMode.TemplatedParent),
+        });
+        bar.SetValue(FrameworkElement.StyleProperty, ScrollBarStyle());
+        grid.AppendChild(bar);
+
+        return new ControlTemplate(typeof(ScrollViewer)) { VisualTree = grid };
     }
 
     static Style ScrollBarStyle()
     {
+        var root = new FrameworkElementFactory(typeof(Grid));
+        root.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
+
+        var rail = new FrameworkElementFactory(typeof(Border), "PART_Rail");
+        rail.SetValue(FrameworkElement.WidthProperty, ScrollPillHoverWidth);
+        rail.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right);
+        rail.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 1, 0.5, 1));
+        rail.SetValue(Border.CornerRadiusProperty, new CornerRadius(ScrollPillHoverWidth / 2));
+        rail.SetValue(Border.BackgroundProperty, Fg(Light ? 0.045 : 0.055));
+        rail.SetValue(UIElement.OpacityProperty, 0.0);
+        rail.SetValue(UIElement.IsHitTestVisibleProperty, false);
+        root.AppendChild(rail);
+
         var track = new FrameworkElementFactory(typeof(ScrollTrack), "PART_Track");
         track.SetValue(ScrollTrack.IsDirectionReversedProperty, true);
         track.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler(InitializeScrollTrack));
-        var template = new ControlTemplate(typeof(ScrollBar)) { VisualTree = track };
+        root.AppendChild(track);
+
+        var template = new ControlTemplate(typeof(ScrollBar)) { VisualTree = root };
         var style = new Style(typeof(ScrollBar));
         style.Setters.Add(new Setter(Control.TemplateProperty, template));
         return style;
@@ -113,20 +167,125 @@ public static class Theme
 
     static void InitializeScrollTrack(object sender, RoutedEventArgs e)
     {
-        var track = (ScrollTrack)sender;
-        if (track.Thumb != null) return;
-        track.Thumb = new Thumb
-        {
-            Template = new ControlTemplate(typeof(Thumb))
-            {
-                VisualTree = BorderVisual(Theme.Fg(0.32), new Thickness(2, 1, 2, 1), 3),
-            },
-        };
-        track.DecreaseRepeatButton = PageButton(ScrollBar.PageUpCommand);
-        track.IncreaseRepeatButton = PageButton(ScrollBar.PageDownCommand);
+        if (sender is ScrollTrack track) EnsureScrollTrack(track);
     }
 
-    static RepeatButton PageButton(System.Windows.Input.RoutedCommand command) => new()
+    static Border? EnsureScrollTrack(ScrollTrack track)
+    {
+        if (track.Thumb != null)
+            return track.Thumb.Template?.FindName("PART_Pill", track.Thumb) as Border;
+
+        var slot = new FrameworkElementFactory(typeof(Grid));
+        slot.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
+
+        var lane = new FrameworkElementFactory(typeof(Grid));
+        lane.SetValue(FrameworkElement.WidthProperty, ScrollPillHoverWidth);
+        lane.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right);
+        lane.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 1, 0.5, 1));
+
+        var pill = new FrameworkElementFactory(typeof(Border), "PART_Pill");
+        pill.SetValue(FrameworkElement.WidthProperty, ScrollPillRestWidth);
+        pill.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        pill.SetValue(Border.CornerRadiusProperty, new CornerRadius(ScrollPillHoverWidth / 2));
+        pill.SetValue(Border.BackgroundProperty, Fg(0.26));
+        pill.SetValue(UIElement.OpacityProperty, Light ? 0.50 : 0.48);
+        lane.AppendChild(pill);
+        slot.AppendChild(lane);
+
+        var thumb = new Thumb
+        {
+            MinHeight = 24,
+            Focusable = false,
+            Template = new ControlTemplate(typeof(Thumb)) { VisualTree = slot },
+        };
+        track.Thumb = thumb;
+        track.DecreaseRepeatButton = PageButton(ScrollBar.PageUpCommand);
+        track.IncreaseRepeatButton = PageButton(ScrollBar.PageDownCommand);
+        thumb.ApplyTemplate();
+        return thumb.Template.FindName("PART_Pill", thumb) as Border;
+    }
+
+    static void WireOverlayScrollBar(ScrollViewer viewer)
+    {
+        if (viewer.Tag is string tag && tag == "overlay-wired") return;
+        viewer.ApplyTemplate();
+        if (viewer.Template?.FindName("PART_VerticalScrollBar", viewer) is not ScrollBar bar) return;
+        viewer.Tag = "overlay-wired";
+
+        bar.ApplyTemplate();
+        var rail = bar.Template?.FindName("PART_Rail", bar) as Border;
+        var track = bar.Template?.FindName("PART_Track", bar) as ScrollTrack;
+        var pill = track != null ? EnsureScrollTrack(track) : null;
+        var thumb = track?.Thumb;
+
+        var restBrush = Fg(0.26);
+        var hoverBrush = Fg(Light ? 0.36 : 0.40);
+        var dragBrush = Fg(Light ? 0.50 : 0.54);
+        var restOpacity = Light ? 0.50 : 0.48;
+        var viewerOpacity = Light ? 0.82 : 0.80;
+        var dragging = false;
+        var wheelActive = false;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = new Duration(TimeSpan.FromMilliseconds(140));
+
+        void Animate(UIElement? el, DependencyProperty prop, double to)
+        {
+            if (el == null) return;
+            el.BeginAnimation(prop, new DoubleAnimation(to, dur) { EasingFunction = ease });
+        }
+
+        void UpdateVisuals()
+        {
+            if (pill == null && track != null)
+            {
+                pill = EnsureScrollTrack(track);
+                thumb = track.Thumb;
+            }
+            var barActive = dragging || bar.IsMouseOver;
+            var viewerActive = barActive || wheelActive || viewer.IsMouseOver;
+
+            if (pill != null)
+            {
+                pill.Background = dragging ? dragBrush : barActive ? hoverBrush : restBrush;
+                Animate(pill, FrameworkElement.WidthProperty, barActive ? ScrollPillHoverWidth : ScrollPillRestWidth);
+                Animate(pill, UIElement.OpacityProperty, barActive ? 1.0 : viewerActive ? viewerOpacity : restOpacity);
+            }
+            Animate(rail, UIElement.OpacityProperty, barActive ? 1.0 : 0.0);
+        }
+
+        var wakeTimer = new DispatcherTimer(DispatcherPriority.Background, viewer.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(900),
+        };
+        wakeTimer.Tick += (_, _) =>
+        {
+            wakeTimer.Stop();
+            wheelActive = false;
+            UpdateVisuals();
+        };
+
+        viewer.MouseEnter += (_, _) => UpdateVisuals();
+        viewer.MouseLeave += (_, _) => UpdateVisuals();
+        bar.MouseEnter += (_, _) => UpdateVisuals();
+        bar.MouseLeave += (_, _) => UpdateVisuals();
+        viewer.ScrollChanged += (_, e) =>
+        {
+            if (Math.Abs(e.VerticalChange) < 0.1) return;
+            wheelActive = true;
+            UpdateVisuals();
+            wakeTimer.Stop();
+            wakeTimer.Start();
+        };
+        if (thumb != null)
+        {
+            thumb.DragStarted += (_, _) => { dragging = true; UpdateVisuals(); };
+            thumb.DragCompleted += (_, _) => { dragging = false; UpdateVisuals(); };
+        }
+        viewer.Unloaded += (_, _) => wakeTimer.Stop();
+    }
+
+    static RepeatButton PageButton(RoutedCommand command) => new()
     {
         Command = command,
         Focusable = false,

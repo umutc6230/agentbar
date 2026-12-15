@@ -94,8 +94,8 @@ public static class Look
     public static IBrush PanelBackground => Solid(Light ? Color.FromArgb(0xF0, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xF0, 0x24, 0x24, 0x27));
     public static IBrush PanelBorder => Light ? Fg(0.14) : Fg(0.22);
 
-    /// Fluent's overlay scroll bars are already thin; kept so the ported pages read like the WPF ones.
-    internal static void StyleScrolling(ScrollViewer viewer) { }
+    /// Fluent's overlay scroll bars are already thin; keep auto-hide on so they stay subtle across platforms.
+    internal static void StyleScrolling(ScrollViewer viewer) => viewer.AllowAutoHide = true;
 
     // Segoe UI on Windows, the system UI font elsewhere (Avalonia falls back along the list)
     public static readonly FontFamily Font = new("Segoe UI Variable Text, Segoe UI, SF Pro Text, Helvetica Neue, Inter, Ubuntu, Cantarell, Noto Sans, DejaVu Sans");

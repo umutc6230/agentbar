@@ -144,7 +144,7 @@ public sealed partial class FlyoutWindow
             // the whole list, in its own scroll area with a visible bar (the wheel works too)
             var scroll = new ScrollViewer
             {
-                Content = list, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 6, 2),
+                Content = list, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 2),
             };
             scroll.PreviewMouseWheel += (_, e) =>
             {

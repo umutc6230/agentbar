@@ -72,7 +72,7 @@ public abstract class CardWindow : Window
         Card.MaxHeight = max;
         var root = (Control)Content!;
         root.Measure(new Size(Width, double.PositiveInfinity));
-        return root.DesiredSize.Height;
+        return Math.Min(max + 2 * Shadow, Math.Ceiling(root.DesiredSize.Height) + 1);
     }
 
     public static Control Hairline() => new Rectangle { Height = 0.5, Fill = Look.Fg(0.12) };
