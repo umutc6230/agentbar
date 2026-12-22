@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace AgentBar.Desktop;
 
@@ -35,6 +36,10 @@ public abstract class CardWindow : Window
         // the same shadow as WPF's DropShadowEffect (blur 22, 4 px down, 35 %), drawn by the card itself
         Card = new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(Shadow), BorderThickness = new Thickness(0.5) };
         Content = new Grid { Children = { Card } };
+        AddHandler(PointerPressedEvent, (_, _) => { pressed = true; byKeyboard = false; }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, (_, _) => pressed = false, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyDownEvent, (_, _) => byKeyboard = true, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        Deactivated += (_, _) => pressed = false;
     }
 
     /// WPF-style placement in device-independent pixels; Avalonia positions windows in physical pixels.
@@ -59,13 +64,32 @@ public abstract class CardWindow : Window
         return new Rect(w.X / screen.Scaling, w.Y / screen.Scaling, w.Width / screen.Scaling, w.Height / screen.Scaling);
     }
 
+    bool pressed, byKeyboard;
+
+    /// False during a mouse press: replacing the card then would lose the click.
+    protected bool CanRefresh => !pressed;
+
     protected void Paint(Control body)
     {
+        var place = byKeyboard ? FocusPlace() : null;
         Card.Background = Look.PanelBackground;
         Card.BorderBrush = Look.PanelBorder;
         Card.BoxShadow = new BoxShadows(new BoxShadow { OffsetY = 4, Blur = 22, Color = Color.FromArgb((byte)(Look.Light ? 45 : 89), 0, 0, 0) });
         Card.Child = body;
+        if (place is { } f)
+            Dispatcher.UIThread.Post(() => Controls(f.Name).ElementAtOrDefault(f.Index)?.Focus(NavigationMethod.Tab), DispatcherPriority.Loaded);
     }
+
+    /// Keyboard users keep their place when the card is redrawn: the same control, found again by its name.
+    (string? Name, int Index)? FocusPlace()
+    {
+        if (FocusManager?.GetFocusedElement() is not Border b || !Card.IsVisualAncestorOf(b)) return null;
+        var name = Avalonia.Automation.AutomationProperties.GetName(b);
+        return (name, Controls(name).TakeWhile(x => x != b).Count());
+    }
+
+    IEnumerable<Border> Controls(string? name) =>
+        Card.GetVisualDescendants().OfType<Border>().Where(b => b.Focusable && Avalonia.Automation.AutomationProperties.GetName(b) == name);
 
     protected double MeasureHeight(double max)
     {
@@ -208,7 +232,7 @@ public sealed class PanelWindow : CardWindow
             if (visible) tick.Start();
             else { tick.Stop(); Flyout.Close(force: true); }
         }));
-        watcher.Changed += () => { if (IsVisible && !IsKeyboardFocusWithin) { Render(); Relayout?.Invoke(); } };
+        watcher.Changed += () => { if (IsVisible && CanRefresh) { Render(); Relayout?.Invoke(); } };
         watcher.SettingsChanged += () => { if (IsVisible) { Render(); Relayout?.Invoke(); } };
         watcher.Closer.Changed += () => { if (IsVisible) { Render(); Relayout?.Invoke(); } };
     }

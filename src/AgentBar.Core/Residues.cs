@@ -26,7 +26,8 @@ public sealed class ResidueTracker
 
     readonly Dictionary<string, Seen> sessions = [];
 
-    /// Recomputes the candidates for this scan. Services never produce candidates (PRD FR-C04).
+    /// Recomputes the candidates for this scan. Shared services never produce candidates (PRD FR-C04); an MCP server
+    /// that outlived the session it was started by does.
     public IReadOnlyList<ResidueCandidate> Update(ScanResult scan, DateTime nowUtc, ISet<string>? protectedImages = null)
     {
         var live = scan.Sessions.Where(s => s.Kind == AgentKind.Agent).ToDictionary(s => s.Key);
@@ -35,12 +36,14 @@ public sealed class ResidueTracker
             if (!sessions.TryGetValue(s.Key, out var seen))
                 sessions[s.Key] = seen = new Seen(s.Name, s.Agent, s.ImageOnly, s.Processes[0].Id);
             seen.Members.UnionWith(s.Processes.Select(p => p.Id));
+            seen.Members.UnionWith(scan.Sessions.Where(x => Guard.ClosesWith(x, s.Key, scan)).SelectMany(x => x.Processes).Select(p => p.Id));
         }
-        foreach (var seen in sessions.Where(kv => !live.ContainsKey(kv.Key)).Select(kv => kv.Value))
+        var alive = scan.All.ToDictionary(p => p.Id);
+        // a root that still runs has not ended, it is only no longer matched (a custom agent rule was removed)
+        foreach (var seen in sessions.Where(kv => !live.ContainsKey(kv.Key) && !alive.ContainsKey(kv.Value.Root)).Select(kv => kv.Value))
             seen.ExitedUtc ??= nowUtc;
 
-        var alive = scan.All.ToDictionary(p => p.Id);
-        var owned = scan.Sessions.SelectMany(s => s.Processes).Select(p => p.Id).ToHashSet();
+        var owned = scan.Sessions.Where(s => s.Owner != null || !Agents.IsMcpServer(s.Agent)).SelectMany(s => s.Processes).Select(p => p.Id).ToHashSet();
         var tree = new ProcTree(scan.All);
         var ports = scan.Endpoints.Where(e => e.IsListener).ToLookup(e => e.Pid, e => e.LocalPort);
         var result = new List<ResidueCandidate>();

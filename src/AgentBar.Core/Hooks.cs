@@ -26,15 +26,28 @@ public static class Hooks
     static readonly HashSet<string> Kept =
         ["Notification", "PermissionRequest", "UserPromptSubmit", "BeforeAgent", "AfterAgent", "PreToolUse", "PostToolUse", "Stop", "SessionStart", "SessionEnd"];
 
+    /// Hook payloads are UTF-8; Console.In would read them in the console's code page and garble folder names.
+    public static int ReceiveStdin()
+    {
+        using var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+        return Receive(stdin);
+    }
+
+    /// Notifications that ask the user something: a permission or an MCP question. Claude Code also sends one when it
+    /// has been done for a minute (idle_prompt) or signed in; Gemini and older versions may send no type.
+    internal static bool AsksUser(string? notificationType) =>
+        notificationType is null or "elicitation_dialog" || notificationType.Contains("permission", StringComparison.OrdinalIgnoreCase);
+
     /// `AgentBar.exe --hook`: run by Claude Code with the hook payload on stdin. Finds the claude.exe that ran
     /// it, writes one small file for that session and exits at once. Never blocks or fails the agent.
     public static int Receive(TextReader stdin)
     {
         try
         {
-            var payload = JsonNode.Parse(ReadLimited(stdin, 64 << 10));
+            var payload = JsonNode.Parse(ReadLimited(stdin, 1 << 20));
             var ev = payload?["hook_event_name"]?.GetValue<string>();
             if (ev == null || !Kept.Contains(ev)) return 0;
+            if (ev == "Notification" && !AsksUser(payload?["notification_type"]?.GetValue<string>())) return 0;
             var cwd = payload?["cwd"]?.GetValue<string>();
             if (AgentAncestor() is not { } claude) return 0;
             Directory.CreateDirectory(Dir);

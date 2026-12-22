@@ -65,8 +65,22 @@ public static class Guard
         if (AlwaysProtected(p, userProtected, serviceChosen)) return L.T("Korumalı süreç (sistem, kabuk ya da paylaşılan araç)", "Protected process (system, shell or shared tool)");
         if (detail == null) return L.T("Süreç artık yok ya da başka bir süreç oldu", "The process is gone or is now a different process");
         if (detail.AccessDenied || PlatformBackend.Current.IsElevated(p.Id)) return L.T("Erişim yok (başka kullanıcı ya da yükseltilmiş)", "Access denied (another user or elevated)");
-        if (owners.Any(s => s.Kind == AgentKind.Service && s.Key != allowSession)) return L.T("Paylaşılan servise ait", "Belongs to a shared service");
-        if (owners.Any(s => s.Key != allowSession)) return L.T("Başka canlı bir oturuma bağlı", "Belongs to another live session");
+        var others = owners.Where(s => s.Key != allowSession && !ClosesWith(s, allowSession, scan)).ToList();
+        if (others.Any(s => s.Kind == AgentKind.Service)) return L.T("Paylaşılan servise ait", "Belongs to a shared service");
+        if (others.Count > 0) return L.T("Başka canlı bir oturuma bağlı", "Belongs to another live session");
         return null;
+    }
+
+    /// An MCP server the session started itself (directly or through another of its MCP servers): user decision
+    /// 2026-12-22, it closes with that session. Model servers, apps and other agents never do.
+    public static bool ClosesWith(SessionView s, string? session, ScanResult scan)
+    {
+        for (var depth = 0; s.OwnedServer && depth < 16; depth++)
+        {
+            if (s.Owner == session) return true;
+            if (scan.Sessions.FirstOrDefault(x => x.Key == s.Owner) is not { } up) return false;
+            s = up;
+        }
+        return false;
     }
 }

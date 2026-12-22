@@ -13,6 +13,7 @@ public sealed class ToastWindow : CardWindow
     static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(10);
     static readonly TimeSpan CountdownPeek = TimeSpan.FromSeconds(2.5);
     static readonly TimeSpan CountdownLeaveHide = TimeSpan.FromSeconds(1.2);
+    const int LastCall = 10;   // the card comes back for the last seconds, so nothing closes unannounced
     readonly DispatcherTimer hide;
     readonly DispatcherTimer peekHide;
     readonly DispatcherTimer countdown;
@@ -43,7 +44,7 @@ public sealed class ToastWindow : CardWindow
         {
             peekHide!.Stop();
             // Hide the toast card so it does not linger on screen; countdown keeps ticking in the background.
-            Hide();
+            if (secondsLeft > LastCall) Hide();
         }, Dispatcher);
         countdown = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => TickCountdown(), Dispatcher);
         MouseEnter += (_, _) => { if (countdownActive) peekHide.Stop(); };
@@ -85,8 +86,8 @@ public sealed class ToastWindow : CardWindow
         if (countdownActive) return false;
         var fresh = candidates.Where(c => c.Score >= 40 && !told.Contains(c.Proc.Id)).ToList();
         if (fresh.Count == 0) return false;
+        if (DateTime.UtcNow - last < Cooldown) return false;   // still new after the cooldown
         told.UnionWith(fresh.Select(c => c.Proc.Id));
-        if (DateTime.UtcNow - last < Cooldown) return false;
         last = DateTime.UtcNow;
         clickOverride = null;
         Show(L.T($"{fresh.Count} yeni kalıntı adayı", $"{fresh.Count} new leftover candidates"),
@@ -157,6 +158,7 @@ public sealed class ToastWindow : CardWindow
             FinishCountdown(confirmed: true);
             return;
         }
+        if (secondsLeft <= LastCall && !IsVisible) base.Show();
         if (IsVisible && countdownTitle != null) countdownTitle.Text = CountdownHeader(pending.Count, secondsLeft);
         CountdownChanged?.Invoke();
     }

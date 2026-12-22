@@ -39,9 +39,9 @@ public static class PanelRows
         : idle is { } i && i >= IdleAfter ? SessionState.Idle
         : SessionState.Watching;
 
-    /// Idle services eligible for manual bulk close: idle 5+ min and not busy (no active TCP/GPU).
+    /// Idle services eligible for manual bulk close: idle 5+ min, not busy (no active TCP/GPU), not a live session's MCP server.
     public static List<SessionView> IdleServices(ScanResult scan, Func<string, TimeSpan?> idleFor, Func<SessionView, (double Util, long Vram)?> gpuFor) =>
-        scan.Sessions.Where(s => s.Kind == AgentKind.Service && ServiceState(s, scan, idleFor(s.Key), gpuFor(s)) == SessionState.Idle)
+        scan.Sessions.Where(s => s.Kind == AgentKind.Service && !s.OwnedServer && ServiceState(s, scan, idleFor(s.Key), gpuFor(s)) == SessionState.Idle)
             .OrderByDescending(s => idleFor(s.Key) ?? TimeSpan.Zero)
             .ThenByDescending(s => s.PrivateBytes)
             .ToList();

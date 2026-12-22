@@ -35,9 +35,10 @@ public sealed class Watcher
     // a copy for the scan thread: state.SessionPeaks itself changes on the UI thread
     volatile IReadOnlyList<long> peaks = [];
     DateTime lastSave = DateTime.MinValue;
-    // LastActive: when CPU/service use was last seen; null = not seen active since AgentBar started watching it
-    readonly Dictionary<string, (DateTime FirstSeen, DateTime? LastActive, long Peak, AgentKind Kind)> activity = [];
-    readonly DateTime startedUtc = DateTime.UtcNow;
+    // LastActive: when CPU/service use was last seen. Since: start of the idle stretch, moved on by the time nobody
+    // watched (the PC slept), so only watched time counts as idle.
+    readonly Dictionary<string, (DateTime FirstSeen, DateTime? LastActive, DateTime Since, long Peak, AgentKind Kind)> activity = [];
+    DateTime? lastTrack;
 
     public ScanResult? Last { get; private set; }
     public IReadOnlyList<ResidueCandidate> Residues { get; private set; } = [];
@@ -98,6 +99,7 @@ public sealed class Watcher
 
     readonly object waitLock = new();
     CancellationTokenSource? wait;
+    bool again;
 
     public void Start() => Task.Run(Loop);
 
@@ -111,7 +113,11 @@ public sealed class Watcher
     /// Ends the current wait: the next scan starts now (one loop, never a second one).
     public void ScanNow()
     {
-        lock (waitLock) wait?.Cancel();
+        lock (waitLock)
+        {
+            again = true;   // asked during a scan: that one may have started too early to show the change
+            wait?.Cancel();
+        }
     }
 
     public bool StillIdle(ScanResult scan, AutoIdleCandidate item)
@@ -146,18 +152,79 @@ public sealed class Watcher
 
     public ScanResult ScanBlocking() => Scanner.Run(Settings.Signatures(), cpu: new CpuSampler(), sessionPeaks: peaks);
 
+    /// The accepted countdown: gentle close only, audited, results in the panel banner. A session that ignores it
+    /// twice is left alone and announced once through <paramref name="notify"/> (title, text; on the UI thread).
+    public void RunAutoClose(IReadOnlyList<AutoIdleCandidate> items, AutoIdleTracker tracker, Action<string, string> notify)
+    {
+        if (items.Count == 0) return;
+        var list = items.ToList();
+        // Snooze first so a process that needs force-close does not re-trigger the countdown immediately.
+        tracker.Snooze(list.Select(i => i.Session.Key), DateTime.UtcNow);
+        var ignored = new List<SessionView>();
+        var label = list.Count == 1 ? list[0].Session.Name : L.T($"{list.Count} boşta oturum", $"{list.Count} idle sessions");
+        Closer.StartBulk("auto:idle", label, list.Count, progress =>
+        {
+            int ok = 0, failed = 0, skipped = 0;
+            var why = new List<string>();
+            for (var i = 0; i < list.Count; i++)
+            {
+                var item = list[i];
+                progress(i, item.Session.Name);
+                var (res, reason) = CloseIdle(item);
+                if (res == ActionResult.Success) ok++;
+                else if (res is ActionResult.Blocked or ActionResult.AlreadyExited) { skipped++; why.Add(reason); }
+                else { failed++; why.Add(reason); }
+                if (res == ActionResult.NeedsForce) ignored.Add(item.Session);
+                progress(i + 1, item.Session.Name);
+            }
+            return (ok, failed, skipped, why);
+        }, closed =>
+        {
+            ScanNow();
+            _ = ui(() =>
+            {
+                var gaveUp = ignored.Where(s => tracker.Ignored(s.Key)).Select(s => $"{s.Name} (PID {s.RootPid})").ToList();
+                if (gaveUp.Count > 0)
+                    notify(L.T("Kapanmıyor, artık denenmeyecek", "Will not close, giving up"),
+                        string.Join(", ", gaveUp) + L.T(". Panelden zorla kapatabilirsin.", ". You can force close it from the panel."));
+                else if (closed > 0)
+                    notify(L.T($"{closed} boşta oturum kapatıldı", $"{closed} idle session(s) closed"),
+                        string.Join(", ", list.Take(3).Select(i => i.Session.Name)));
+            });
+        });
+    }
+
     /// How long the session has used under 0.5 % CPU; null until it has been watched for a while.
     public TimeSpan? IdleFor(string key) =>
-        // never seen active: say nothing for the first 2 minutes, then count from when we started watching
-        activity.TryGetValue(key, out var a) && (a.LastActive != null || DateTime.UtcNow - a.FirstSeen > TimeSpan.FromMinutes(2))
-            ? DateTime.UtcNow - (a.LastActive ?? a.FirstSeen)
+        // not seen active yet: say nothing for the first 2 minutes, then count from when we started watching
+        activity.TryGetValue(key, out var a) && (a.LastActive >= a.FirstSeen || DateTime.UtcNow - a.FirstSeen > TimeSpan.FromMinutes(2))
+            ? DateTime.UtcNow - a.Since
             : null;
+
+    /// One failing handler must not stop the others, nor the scan loop.
+    bool RaiseChanged()
+    {
+        var ok = true;
+        foreach (Action handler in Changed?.GetInvocationList() ?? [])
+        {
+            try { handler(); }
+            catch (Exception e) { ok = false; Log.ErrorOnce("ui", e); }
+        }
+        return ok;
+    }
 
     async Task Loop()
     {
-        Audit.Prune(DateTime.UtcNow);
+        var nextPrune = DateTime.MinValue;
         while (!stop.IsCancellationRequested)
         {
+            if (DateTime.UtcNow >= nextPrune)
+            {
+                nextPrune = DateTime.UtcNow.AddDays(1);
+                try { Audit.Prune(DateTime.UtcNow); }
+                catch (Exception e) { Log.Error("audit", e); }   // locked or unreadable: try again tomorrow, keep scanning
+            }
+            lock (waitLock) again = false;
             ScanResult? result = null;
             IReadOnlyList<ResidueCandidate>? found = null;
             Dictionary<ProcId, HookState>? hooks = null;
@@ -190,8 +257,8 @@ public sealed class Watcher
                 error = e.Message;
                 Log.ErrorOnce("scan", e);
             }
-            if (error == null) Log.Recovered();
-            await ui(() =>
+            var painted = false;
+            void Show()
             {
                 if (result != null)
                 {
@@ -208,28 +275,46 @@ public sealed class Watcher
                     LastOkUtc = result.AtUtc;
                 }
                 Error = error;
-                Changed?.Invoke();
-            });
+                painted = RaiseChanged();
+            }
+            try { await ui(Show); }
+            catch (Exception e)
+            {
+                if (stop.IsCancellationRequested) break;
+                Error = e.Message;
+                Log.ErrorOnce("ui", e);
+            }
+            if (error == null && painted) Log.Recovered();
             using var next = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            lock (waitLock) wait = next;
+            lock (waitLock)
+            {
+                wait = next;
+                if (again) next.Cancel();
+            }
             try { await Task.Delay(Interval, next.Token); }
             catch (OperationCanceledException) { }
             finally { lock (waitLock) if (wait == next) wait = null; }
         }
     }
 
-    void Track(ScanResult scan)
+    internal void Track(ScanResult scan, DateTime? at = null)
     {
-        var now = DateTime.UtcNow;
+        var now = at ?? DateTime.UtcNow;
+        // scans run every 5 s at most: a long gap means the PC slept, and that is not idle time
+        var unwatched = lastTrack is { } before && now - before > TimeSpan.FromMinutes(1) ? now - before : TimeSpan.Zero;
+        lastTrack = now;
         var live = scan.Sessions.ToDictionary(s => s.Key);
         foreach (var s in live.Values)
         {
-            // a session known from before a restart keeps its last-active time (FirstSeen marks it as restored)
-            var a = activity.TryGetValue(s.Key, out var x) ? x
-                : state.LastActive?.TryGetValue(s.Key, out var saved) == true && saved <= now ? (FirstSeen: startedUtc.AddTicks(-1), LastActive: (DateTime?)saved, Peak: 0L, Kind: s.Kind)
-                : (FirstSeen: now, LastActive: (DateTime?)null, Peak: 0L, Kind: s.Kind);
+            if (!activity.TryGetValue(s.Key, out var a))
+            {
+                // a session known from before a quick restart keeps its idle time
+                var since = state.ResumeIdle(s.Key, now) ?? now;
+                a = (since, state.LastActive?.TryGetValue(s.Key, out var saved) == true && saved <= now ? saved : null, since, 0L, s.Kind);
+            }
+            a.Since += unwatched;
             var active = s.Cpu > ActiveCpu || (s.Kind == AgentKind.Service && AutoIdleTracker.IsServiceBusy(s, scan, GpuFor(s)));
-            if (active) a.LastActive = now;   // unknown CPU (first sample) is not activity
+            if (active) a.LastActive = a.Since = now;   // unknown CPU (first sample) is not activity
             a.Peak = Math.Max(a.Peak, s.PrivateBytes);
             activity[s.Key] = a;
             trends.Record(s.Key, s.PrivateBytes, now);
@@ -249,7 +334,12 @@ public sealed class Watcher
         if (now - lastSave > TimeSpan.FromMinutes(1))
         {
             lastSave = now;
-            state = state with { LastActive = activity.Where(kv => kv.Value.LastActive != null).ToDictionary(kv => kv.Key, kv => kv.Value.LastActive!.Value) };
+            state = state with
+            {
+                LastActive = activity.Where(kv => kv.Value.LastActive != null).ToDictionary(kv => kv.Key, kv => kv.Value.LastActive!.Value),
+                IdleSince = activity.ToDictionary(kv => kv.Key, kv => kv.Value.Since),
+                SavedUtc = now,
+            };
             state.Save();
         }
     }

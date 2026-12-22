@@ -51,7 +51,7 @@ public sealed class LinuxPlatformBackend : IPlatformBackend
     public List<ProcInfo> SnapshotProcesses()
     {
         var list = new List<ProcInfo>(256);
-        var bootTicks = ReadBootTimeFileTime();
+        var bootTicks = BootTime.Value;
         var pageSize = Environment.SystemPageSize > 0 ? Environment.SystemPageSize : DefaultPageSize;
 
         IEnumerable<string> dirs;
@@ -84,7 +84,7 @@ public sealed class LinuxPlatformBackend : IPlatformBackend
 
         try
         {
-            var bootTicks = ReadBootTimeFileTime();
+            var bootTicks = BootTime.Value;
             var stat = File.ReadAllText(Path.Combine(dir, "stat"));
             var info = ParseProcStat(stat, bootTicks, DefaultClkTck, DefaultPageSize);
             if (info == null || info.CreateTime != id.CreateTime) return null;
@@ -177,6 +177,9 @@ public sealed class LinuxPlatformBackend : IPlatformBackend
         if (ReadProcessDetails(id) == null) return false;
         return kill(id.Pid, SigKill) == 0;
     }
+
+    // Once per run: the kernel moves btime when the clock is set, which would change every process identity.
+    static readonly Lazy<long> BootTime = new(ReadBootTimeFileTime);
 
     static long ReadBootTimeFileTime()
     {

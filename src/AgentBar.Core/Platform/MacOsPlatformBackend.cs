@@ -37,7 +37,19 @@ public sealed class MacOsPlatformBackend : IPlatformBackend
     {
         var output = RunTool("/bin/ps", $"-p {id.Pid} -o lstart=,args=");
         if (string.IsNullOrWhiteSpace(output)) return null;
-        return ParsePsDetail(output, id.CreateTime);
+        // ps prints the arguments only: the kernel knows the real path (spaces, a bare "claude" started through a link)
+        return ParsePsDetail(output, id.CreateTime) is { } d ? d with { Path = ExecutablePath(id.Pid) ?? d.Path } : null;
+    }
+
+    static string? ExecutablePath(int pid)
+    {
+        try
+        {
+            var buf = new byte[4096];   // PROC_PIDPATHINFO_MAXSIZE
+            var n = proc_pidpath(pid, buf, (uint)buf.Length);
+            return n > 0 ? System.Text.Encoding.UTF8.GetString(buf, 0, n) : null;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
 
     public List<Endpoint> SnapshotPorts()
@@ -92,14 +104,19 @@ public sealed class MacOsPlatformBackend : IPlatformBackend
                     CreateNoWindow = true,
                 }
             };
+            // English month and day names in lstart, whatever the user's language; UTF-8 names stay readable
+            p.StartInfo.Environment.Remove("LC_ALL");
+            p.StartInfo.Environment["LC_TIME"] = "C";
             p.Start();
-            var stdout = p.StandardOutput.ReadToEnd();
-            if (!p.WaitForExit(4000))
+            p.ErrorDataReceived += (_, _) => { };
+            p.BeginErrorReadLine();   // a full, unread stderr pipe would block the tool
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            if (!stdout.Wait(4000) || !p.WaitForExit(1000))
             {
                 try { p.Kill(); } catch { }
                 return null;
             }
-            return stdout;
+            return stdout.Result;
         }
         catch
         {
@@ -143,7 +160,7 @@ public sealed class MacOsPlatformBackend : IPlatformBackend
 
         var lstart = $"{tokens[0]} {tokens[1]} {tokens[2]} {tokens[3]} {tokens[4]}";
         var createTime = ParseLstart(lstart);
-        if (expectedCreateTime != 0 && createTime != expectedCreateTime) return null;
+        if (createTime == 0 || createTime != expectedCreateTime) return null;   // unreadable start time: identity unknown
 
         var args = string.Join(' ', tokens.Skip(5));
         var exe = tokens[5];
@@ -181,9 +198,9 @@ public sealed class MacOsPlatformBackend : IPlatformBackend
 
     internal static long ParseLstart(string lstart)
     {
-        // Example: "Mon Dec  9 08:55:18 2026"
+        // Example: "Wed Dec  9 08:55:18 2026"
         string[] formats = ["ddd MMM d HH:mm:ss yyyy", "ddd MMM dd HH:mm:ss yyyy"];
-        if (DateTime.TryParseExact(lstart, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dt))
+        if (DateTime.TryParseExact(lstart, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal | DateTimeStyles.AllowInnerWhite, out var dt))
             return dt.ToUniversalTime().ToFileTimeUtc();
         return 0;
     }
@@ -339,4 +356,7 @@ public sealed class MacOsPlatformBackend : IPlatformBackend
 
     [DllImport("libSystem.dylib")]
     static extern uint getuid();
+
+    [DllImport("libproc.dylib")]
+    static extern int proc_pidpath(int pid, byte[] buffer, uint size);
 }

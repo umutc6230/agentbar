@@ -210,7 +210,7 @@ public sealed class App : Application
             if (idle.Count > 0)
             {
                 toast.OfferAutoClose(idle, watcher.Settings.AutoCloseCountdownSeconds, TrayRect(),
-                    confirm: RunAutoClose,
+                    confirm: items => watcher.RunAutoClose(items, autoIdle, (title, text) => toast.ShowInfo(title, text, TrayRect(), WorkArea())),
                     cancel: items => autoIdle.Snooze(items.Select(i => i.Session.Key), DateTime.UtcNow),
                     workArea: wa);
                 return;
@@ -223,38 +223,5 @@ public sealed class App : Application
         if (watcher.History.NextGrowth(watcher.Last.Sessions, watcher.TrendFor) is { } growth)
             toast.ShowInfo(L.T("Bellek kullanımı artıyor", "Memory usage rising"), growth, TrayRect(), wa);
         else toast.Offer(watcher.Residues, TrayRect(), wa);
-    }
-
-    /// The same background run as the Windows strip: gentle close only, audited, results in the panel banner.
-    void RunAutoClose(IReadOnlyList<AutoIdleCandidate> items)
-    {
-        if (watcher?.Last is not { } scan || items.Count == 0) return;
-        var w = watcher;
-        var list = items.ToList();
-        autoIdle.Snooze(list.Select(i => i.Session.Key), DateTime.UtcNow);
-        var label = list.Count == 1 ? list[0].Session.Name : L.T($"{list.Count} boşta oturum", $"{list.Count} idle sessions");
-        w.Closer.StartBulk("auto:idle", label, list.Count, progress =>
-        {
-            int ok = 0, failed = 0, skipped = 0;
-            var why = new List<string>();
-            for (var i = 0; i < list.Count; i++)
-            {
-                var item = list[i];
-                progress(i, item.Session.Name);
-                var (res, reason) = w.CloseIdle(item);
-                if (res == ActionResult.Success) ok++;
-                else if (res is ActionResult.Blocked or ActionResult.AlreadyExited) { skipped++; why.Add(reason); }
-                else { failed++; why.Add(reason); }
-                progress(i + 1, item.Session.Name);
-            }
-            return (ok, failed, skipped, why);
-        }, closed =>
-        {
-            w.ScanNow();
-            if (closed > 0)
-                Dispatcher.UIThread.Post(() => toast.ShowInfo(
-                    L.T($"{closed} boşta oturum kapatıldı", $"{closed} idle session(s) closed"),
-                    string.Join(", ", list.Take(3).Select(i => i.Session.Name)), TrayRect(), WorkArea()));
-        });
     }
 }

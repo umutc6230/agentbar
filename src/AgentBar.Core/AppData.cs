@@ -14,9 +14,21 @@ public static class AppData
     public static void WriteAtomic(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, text);
-        File.Move(tmp, path, overwrite: true);
+        // a linked settings file (dotfiles) stays a link: replace what it points to
+        if (File.Exists(path) && File.ResolveLinkTarget(path, returnFinalTarget: true) is { } target) path = target.FullName;
+        var tmp = $"{path}.{Guid.NewGuid():N}.tmp";   // two writers must not share one
+        var how = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows() && File.Exists(path)) how.UnixCreateMode = File.GetUnixFileMode(path);
+        try
+        {
+            using (var w = new StreamWriter(tmp, new System.Text.UTF8Encoding(false), how)) w.Write(text);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch (Exception) { }
+            throw;
+        }
     }
 }
 
@@ -34,7 +46,7 @@ public sealed record Settings(List<string> ProtectedImages, bool Notifications, 
     public static Settings Load()
     {
         if (!File.Exists(FilePath)) return Default;
-        try { return Parse(File.ReadAllText(FilePath)); }
+        try { return Parse(ReadRetrying(FilePath)); }
         catch (JsonException e)
         {
             // keep the broken file: the next save would otherwise replace the user's lists with the defaults unseen
@@ -44,8 +56,22 @@ public sealed record Settings(List<string> ProtectedImages, bool Notifications, 
         }
         catch (Exception e)
         {
+            unread = true;
             Log.ErrorOnce("settings", e);
             return Default;
+        }
+    }
+
+    static bool unread;   // the file exists but could not be opened: keep a copy before the first save replaces it
+
+    /// Another program (backup, antivirus) may hold the file for a moment; falling back to the defaults would let the
+    /// next save drop the user's protected list.
+    static string ReadRetrying(string path)
+    {
+        for (var left = 5; ; left--)
+        {
+            try { return File.ReadAllText(path); }
+            catch (IOException) when (left > 0) { Thread.Sleep(100); }
         }
     }
 
@@ -66,14 +92,28 @@ public sealed record Settings(List<string> ProtectedImages, bool Notifications, 
         return [.. Agents.Builtin, .. custom];
     }
 
-    public void Save() => AppData.WriteAtomic(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+    public void Save()
+    {
+        if (unread && File.Exists(FilePath)) File.Copy(FilePath, FilePath + ".bad", overwrite: true);
+        unread = false;
+        AppData.WriteAtomic(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+    }
 }
 
 /// state.json: peak memory of finished agent sessions (capacity estimate, PRD 7.4) and when each live
 /// session last used CPU, so idle times survive a restart. Keys are agent:pid:creation-time, so a reused PID
-/// never inherits an old entry.
-public sealed record SavedState(List<long> SessionPeaks, Dictionary<string, DateTime>? LastActive = null)
+/// never inherits an old entry. IdleSince is when the idle stretch began as of SavedUtc.
+public sealed record SavedState(List<long> SessionPeaks, Dictionary<string, DateTime>? LastActive = null,
+    Dictionary<string, DateTime>? IdleSince = null, DateTime? SavedUtc = null)
 {
+    /// Only a quick restart (an update) keeps the idle time: over a longer gap nobody saw whether the session worked.
+    static readonly TimeSpan QuickRestart = TimeSpan.FromMinutes(5);
+
+    /// The start of the session's idle stretch, moved on by the time AgentBar was closed; null to start over.
+    public DateTime? ResumeIdle(string key, DateTime nowUtc) =>
+        SavedUtc is { } at && nowUtc >= at && nowUtc - at <= QuickRestart && IdleSince?.TryGetValue(key, out var since) == true
+            ? since + (nowUtc - at) : null;
+
     const int Keep = 50;
     static string FilePath => Path.Combine(AppData.Dir, "state.json");
 

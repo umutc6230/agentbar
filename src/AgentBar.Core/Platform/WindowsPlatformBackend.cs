@@ -30,13 +30,12 @@ public sealed class WindowsPlatformBackend : IPlatformBackend
 
     public bool IsElevated(ProcId id) => Security.WindowsIsElevated(id);
 
-    /// WM_CLOSE to the visible windows of the tree; without one, Ctrl+C through the helper.
-    public bool RequestGentleClose(ProcId target, IReadOnlyList<ProcId> tree, string? helperExe = null)
-    {
-        if (CloseWindows(tree.ToDictionary(p => p.Pid))) return true;
-        Actions.CtrlC(target, tree, helperExe);
-        return true;
-    }
+    /// WM_CLOSE to the target's own visible windows; without one, Ctrl+C through the helper. Windows of its children
+    /// come last: a CLI that drives a visible browser must get the Ctrl+C, not lose only its browser.
+    public bool RequestGentleClose(ProcId target, IReadOnlyList<ProcId> tree, string? helperExe = null) =>
+        CloseWindows(new() { [target.Pid] = target })
+        || Actions.CtrlC(target, tree, helperExe)
+        || CloseWindows(tree.ToDictionary(p => p.Pid));
 
     public bool ForceTerminate(ProcId id)
     {

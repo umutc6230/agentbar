@@ -583,7 +583,7 @@ public sealed partial class FlyoutWindow
                     L.T("Bekleyen ajana atlamak için tepsi menüsünü veya panel üst bandını kullanın (global kısayol Windows'a özeldir).",
                         "Use the tray menu or panel banner to jump to a waiting agent (global hotkey is Windows-only)."),
                     10.5, Look.Tertiary).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 0, 0, 4); }));
-            sysBody.Children.Add(SwitchRow(L.T("Kalıntı bildirimleri", "Leftover notifications"), null, watcher.Settings.Notifications, on =>
+            sysBody.Children.Add(SwitchRow(L.T("Bildirimler", "Notifications"), L.T("Onay bekleyen oturum, bellek artışı, kalıntı", "Waiting sessions, memory growth, leftovers"), watcher.Settings.Notifications, on =>
             {
                 watcher.Settings = watcher.Settings with { Notifications = on };
                 SaveSettings();
@@ -701,6 +701,17 @@ public sealed partial class FlyoutWindow
             links.Children.Add(Button("X @umutc6230", () => Look.Open("https://x.com/umutc6230"), Look.Accent));
             links.Children.Add(Button("GitHub umutc6230", () => Look.Open("https://github.com/umutc6230"), Look.Accent));
             prodBody.Children.Add(links);
+            prodBody.Children.Add(Button(L.T("Güncellemeleri denetle", "Check for updates"), async () =>
+            {
+                update = (false, L.T("Denetleniyor...", "Checking..."));
+                Render();
+                update = await Updates.Check(Program.Version);
+                Render();
+            }, Look.Accent).With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-7, 2, 0, 0); }));
+            if (update is { } u)
+                prodBody.Children.Add(u.Newer
+                    ? Button(u.Text + " ↗", () => Look.Open(Updates.ReleasesPage), Look.Warn).With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-7, 4, 0, 0); })
+                    : Look.Text(u.Text, 11, Look.Secondary).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 6, 0, 0); }));
             into.Children.Add(SectionCard(L.T("Hakkında", "About"), prodBody));
 
             var privBody = new StackPanel();

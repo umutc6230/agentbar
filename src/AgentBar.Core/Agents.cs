@@ -27,23 +27,28 @@ public static class Agents
         new("lmstudio", "LM Studio", AgentKind.Service, ["LM Studio.exe", "lms.exe"]),
         new("litellm", "LiteLLM proxy", AgentKind.Service, ["litellm.exe", "litellm-proxy.exe"]),
         new("ccr", "Claude Code Router", AgentKind.Service, ["node.exe"], CmdHas: [@"\@musistudio\claude-code-router\"]),
+        // the IDE's exe run as Node for its own stdio MCP servers, one pair per agent session
+        new("mcp-server", "MCP server", AgentKind.Service, ["TermFlow Agent IDE.exe"], CmdHas: [@"\termflow agent ide\mcp\"]),
         new("termflow", "TermFlow Agent IDE", AgentKind.Service, ["TermFlow Agent IDE.exe"], GroupByParent: true),   // Electron helpers: one app
-        new("opencode-server", "OpenCode server", AgentKind.Service, ["opencode.exe"], CmdHas: [" serve"]),
+        new("opencode-server", "OpenCode server", AgentKind.Service, ["opencode.exe"],
+            CmdHas: ["opencode.exe serve", "opencode.exe\" serve", "opencode serve", "opencode\" serve"]),   // the subcommand, not a word in a prompt
         new("claude-desktop", "Claude Desktop", AgentKind.Service, ["claude.exe"], PathHas: [@"\windowsapps\claude_"], GroupByParent: true),
         new("chatgpt-desktop", "ChatGPT Desktop", AgentKind.Service, ["chatgpt.exe"], GroupByParent: true),
         new("windows-mcp", "Windows MCP", AgentKind.Service, ["windows-mcp.exe"]),
         new("mcp-server", "MCP server", AgentKind.Service, ["node.exe"],
             CmdHas: ["@modelcontextprotocol\\", "@playwright\\mcp", "foldex-mcp", @"\rea-agents\scripts\rea.mjs", "firebase-tools"]),
 
-        // npm (bin\claude.exe), native installer (~\.local\bin) and the copy the Claude desktop app runs.
+        // npm (bin\claude.exe), native installer (~\.local\bin, on Unix a link into ~/.local/share/claude/versions), the
+        // folder npm moves a running copy to while it updates (.claude-code-<random>), the copy the Claude desktop app runs, the VS Code extension's bundled one and the Homebrew cask.
         new("claude-code", "Claude Code", AgentKind.Agent, ["claude.exe"],
-            PathHas: [@"\@anthropic-ai\claude-code\", @"\.local\bin\claude", @"\appdata\roaming\claude\claude-code\", @"\application support\claude\claude-code\"]),
+            PathHas: [@"\@anthropic-ai\claude-code\", @"\@anthropic-ai\.claude-code-", @"\.local\bin\claude", @"\appdata\roaming\claude\claude-code\", @"\application support\claude\claude-code\",
+                @"\.local\share\claude\versions\", @"\extensions\anthropic.claude-code-", @"\caskroom\claude-code"]),
         new("claude-code", "Claude Code", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@anthropic-ai\claude-code\cli.js"]),
 
         // desktop app: ChatGPT.exe runs codex.exe app-server and exec-server side by side, one session
         new("codex", "Codex", AgentKind.Agent, ["codex.exe"], PathHas: [@"\openai.codex_"], GroupByParent: true),
-        // npm: node codex.js starts vendor\...\codex.exe
-        new("codex", "Codex", AgentKind.Agent, ["codex.exe"], PathHas: [@"\@openai\codex"]),
+        // npm: node codex.js starts vendor\...\codex.exe; Homebrew cask and formula
+        new("codex", "Codex", AgentKind.Agent, ["codex.exe"], PathHas: [@"\@openai\codex", @"\@openai\.codex-", @"\caskroom\codex\", @"\cellar\codex\", @"\homebrew\bin\codex"]),
         new("codex", "Codex", AgentKind.Agent, ["node.exe"], CmdHas: [@"\@openai\codex\bin\codex.js"]),
 
         new("opencode", "OpenCode", AgentKind.Agent, ["opencode.exe"]),
@@ -80,6 +85,9 @@ public static class Agents
         new("hermes", "Hermes Agent", AgentKind.Agent, ["hermes-agent.exe"]),
         new("tiny-agents", "Tiny Agents", AgentKind.Agent, ["tiny-agents.exe"]),
     ];
+
+    /// Stdio MCP servers: each one runs for the session that started it.
+    public static bool IsMcpServer(string agent) => agent is "mcp-server" or "windows-mcp";
 
     static readonly HashSet<string> Images =
         Builtin.SelectMany(s => s.Images).ToHashSet(StringComparer.OrdinalIgnoreCase);

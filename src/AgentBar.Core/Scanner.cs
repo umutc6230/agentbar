@@ -50,10 +50,15 @@ public sealed record ProcessView(int Pid, int ParentPid, long CreateTime, string
 public sealed record PortView(string Proto, string Address, int Port, AddressClass Class, int Pid);
 
 /// <param name="Launcher">What started the session (TermFlow, Claude desktop, Terminal...), shells skipped.</param>
+/// <param name="Owner">Key of the live session this one runs under, if any.</param>
 public sealed record SessionView(
     string Key, string Agent, string Name, AgentKind Kind, bool ImageOnly, int RootPid, DateTime StartedUtc,
     string? Path, double? Cpu, long PrivateBytes, long WorkingSet,
-    IReadOnlyList<ProcessView> Processes, IReadOnlyList<PortView> Ports, string? Launcher = null);
+    IReadOnlyList<ProcessView> Processes, IReadOnlyList<PortView> Ports, string? Launcher = null, string? Owner = null)
+{
+    /// An MCP server of a live session: it closes with that session and is not a shared or forgotten service.
+    [System.Text.Json.Serialization.JsonIgnore] public bool OwnedServer => Owner != null && Agents.IsMcpServer(Agent);
+}
 
 /// <param name="Cpu">Whole machine, 0-100; null without a second sample.</param>
 /// <param name="AgentPrivateBytes">Agent sessions (not services), each process counted once.</param>
@@ -67,7 +72,7 @@ public sealed record ScanResult(DateTime AtUtc, double ElapsedMs, int ProcessCou
     /// Every process of the scan, for the leftover tracker; not printed by --probe.
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<ProcInfo> All { get; init; } = [];
 
-    /// Every listening TCP / bound UDP endpoint, not only those of sessions.
+    /// Every listening TCP / bound UDP endpoint and established TCP connection, not only those of sessions.
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Endpoint> Endpoints { get; init; } = [];
 }
 
@@ -110,12 +115,23 @@ public static class Scanner
             tree,
             [.. groups.Select(g => (g.Key, g.Root.Id)), .. groups.SelectMany(g => g.ExtraRoots.Select(r => (g.Key, r.Id)))]);
 
-        var listening = Ports.Snapshot().Where(e => e.IsListener || e.Proto == Proto.Udp).ToList();
-        var endpoints = listening.ToLookup(e => e.Pid);
+        var sockets = Ports.Snapshot().Where(e => e.IsListener || e.Proto == Proto.Udp || e.State == TcpState.Established).ToList();
+        var endpoints = sockets.Where(e => e.State != TcpState.Established).ToLookup(e => e.Pid);
+        var sessionOf = assignment.BySession.SelectMany(kv => kv.Value.Select(p => (p.Id, kv.Key))).DistinctBy(x => x.Id).ToDictionary(x => x.Id, x => x.Key);
+        string? Owner(SessionGroup g)
+        {
+            var p = tree.Parent(g.Root);
+            for (var depth = 0; p != null && depth < 64; depth++, p = tree.Parent(p))
+                if (sessionOf.TryGetValue(p.Id, out var key) && key != g.Key) return key;
+            return null;
+        }
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var sessions = groups.Select(g =>
         {
             var procs = assignment.BySession.GetValueOrDefault(g.Key) ?? [];
+            var owner = Owner(g);
+            // started by another agent: that is more exact than its image ("claude.exe" is the desktop app and the CLI)
+            var by = groups.FirstOrDefault(x => x.Key == owner)?.Match.Signature is { Kind: AgentKind.Agent } o ? o.Name : null;
             double? cpuSum = procs.Count > 0 && procs.All(p => load.ByProcess.ContainsKey(p.Id))
                 ? Math.Round(procs.Sum(p => load.ByProcess[p.Id]), 1)
                 : null;
@@ -135,7 +151,7 @@ public static class Scanner
                     .Select(e => new PortView(e.Proto.ToString().ToLowerInvariant(), e.Local.ToString(), e.LocalPort, e.Class, e.Pid))
                     .DistinctBy(v => (v.Proto, v.Address, v.Port))
                     .OrderBy(v => v.Port)],
-                Launcher(tree, g.Root));
+                by ?? Launcher(tree, g.Root), owner);
         }).OrderByDescending(s => s.PrivateBytes).ToList();
 
         // a process shared by an agent and a service counts as the agent's
@@ -154,9 +170,18 @@ public static class Scanner
             Capacity.Estimate(mem, sessionPeaks ?? []));
         return new ScanResult(started, Math.Round((DateTime.UtcNow - started).TotalMilliseconds), snap.Count, system, sessions)
         {
-            All = snap, Endpoints = listening,
+            All = snap, Endpoints = sockets,
         };
     }
+
+    /// The --probe output, the same on every platform.
+    public static string ToJson(ScanResult scan) => System.Text.Json.JsonSerializer.Serialize(scan, new System.Text.Json.JsonSerializerOptions
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) },
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    });
 
     static readonly HashSet<string> Shells = new(StringComparer.OrdinalIgnoreCase)
     {

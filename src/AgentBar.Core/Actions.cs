@@ -26,7 +26,10 @@ public static class Actions
         var tree = new ProcTree(scan.All);
         var nodes = new List<ProcInfo> { target };
         var serviceChosen = sessionKey != null && scan.Sessions.Any(s => s.Key == sessionKey && s.Kind == AgentKind.Service);
-        nodes.AddRange(tree.Descendants(target.Id).Where(p => !Guard.AlwaysProtected(p, userProtected, serviceChosen) || p.Image is "conhost.exe" or "OpenConsole.exe"));
+        // a shared service started from this session (a model server, an app) is left running, not closed with it
+        var keep = scan.Sessions.Where(s => s.Kind == AgentKind.Service && s.Key != sessionKey && !Guard.ClosesWith(s, sessionKey, scan))
+            .SelectMany(s => s.Processes.Take(1)).Select(p => p.Id).ToHashSet();
+        nodes.AddRange(tree.Descendants(target.Id, keep).Where(p => !Guard.AlwaysProtected(p, userProtected, serviceChosen) || p.Image is "conhost.exe" or "OpenConsole.exe"));
         var pids = nodes.Select(n => n.Pid).ToHashSet();
         var ports = scan.Endpoints.Where(e => e.IsListener && pids.Contains(e.Pid)).Select(e => e.LocalPort).Distinct().Order().ToList();
         var blocked = Guard.Blocked(target, ProcDetails.Read(target.Id), scan, sessionKey, userProtected);
@@ -120,17 +123,18 @@ public static class Actions
     }
 
     /// Ctrl+C through our own helper process, so this GUI process never attaches to a console.
-    internal static void CtrlC(ProcId target, IReadOnlyList<ProcId> tree, string? exe)
+    /// True when the helper delivered it.
+    internal static bool CtrlC(ProcId target, IReadOnlyList<ProcId> tree, string? exe)
     {
         exe ??= Environment.ProcessPath;
-        if (exe == null || !exe.EndsWith("AgentBar.exe", StringComparison.OrdinalIgnoreCase)) return;
+        if (exe == null || !exe.EndsWith("AgentBar.exe", StringComparison.OrdinalIgnoreCase)) return false;
         var allowed = string.Join(",", tree.Select(p => p.Pid));
         using var helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe)
         {
             ArgumentList = { "--ctrl-c", target.Pid.ToString(), target.CreateTime.ToString(), allowed },
             UseShellExecute = false, CreateNoWindow = true,
         });
-        helper?.WaitForExit(3000);
+        return helper != null && helper.WaitForExit(3000) && helper.ExitCode == 0;
     }
 
     /// Runs the helper and returns its exit code (tests).

@@ -2,8 +2,6 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace AgentBar;
 
@@ -46,7 +44,7 @@ public static class Program
     {
         Log.CatchUnhandled();
         if (args.Length > 0 && args[0] == "--ctrl-c") return Actions.CtrlCHelper(args);
-        if (args.Length > 0 && args[0] == "--hook") return Hooks.Receive(Console.In);
+        if (args.Length > 0 && args[0] == "--hook") return Hooks.ReceiveStdin();
         if (args.Length > 0 && args[0] == "--mcp") return McpServer.RunStdio(Version);
         if (args.Contains("--install-hook") || args.Contains("--uninstall-hook"))
         {
@@ -59,9 +57,10 @@ public static class Program
             var rules = (IEnumerable<Cleanup.Rule>)[.. Cleanup.BuiltinRules(), .. Cleanup.UserRules(Settings.Load().TempFolders ?? [])];
             var inUse = Cleanup.PathsInUse(Processes.Snapshot());
             var found = Cleanup.Find(rules, inUse, DateTime.UtcNow);
-            var errors = found.Select(c => Cleanup.Recycle(c, inUse)).OfType<string>().ToList();
+            var results = found.Select(c => (c.Bytes, Error: Cleanup.Recycle(c, inUse))).ToList();
+            var errors = results.Select(r => r.Error).OfType<string>().ToList();
             var w = Out();
-            w.WriteLine($"found {found.Count}, moved to Recycle Bin {found.Count - errors.Count}, freed {L.Bytes(found.Sum(c => c.Bytes))}");
+            w.WriteLine($"found {found.Count}, moved to Recycle Bin {found.Count - errors.Count}, freed {L.Bytes(results.Where(r => r.Error == null).Sum(r => r.Bytes))}");
             foreach (var g in errors.GroupBy(e => e)) w.WriteLine($"  {g.Count()} x {g.Key}");
             return errors.Count == 0 ? 0 : 1;
         }
@@ -102,7 +101,7 @@ public static class Program
         }
         if (args.Contains("--probe"))
         {
-            Out().WriteLine(ToJson(Scanner.Run()));
+            Out().WriteLine(ToJson(Scanner.Run(Settings.Load().Signatures())));
             return 0;
         }
         if (args.Contains("--version"))
@@ -138,13 +137,7 @@ public static class Program
         return code;
     }
 
-    internal static string ToJson(ScanResult scan) => JsonSerializer.Serialize(scan, new JsonSerializerOptions
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    });
+    internal static string ToJson(ScanResult scan) => Scanner.ToJson(scan);
 
     // limitbar-win eec98df src/LimitBar/Program.cs Out()'tan uyarlandi (MIT, THIRD_PARTY_NOTICES.md)
     /// A GUI-subsystem exe has no console of its own: borrow the parent's when stdout is not redirected.

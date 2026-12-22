@@ -262,6 +262,8 @@ public sealed partial class FlyoutWindow
         }
         if (exempt)
             chips.Children.Add(Chip(L.T("🛡 Korumalı", "🛡 Protected"), Severity.Info));
+        else if (s.OwnedServer)
+            chips.Children.Add(Chip(L.T("🔗 Oturuma bağlı", "🔗 Part of a session"), Severity.Info));
         else if (autoOn)
             chips.Children.Add(Chip(L.T("⏱ Oto-kapanır", "⏱ Auto-close"), Severity.Info));
         sp.Children.Add(chips);

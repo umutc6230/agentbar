@@ -580,7 +580,7 @@ public sealed partial class FlyoutWindow
                     watcher.NotifySettingsChanged();
                     Render();
                 }));
-            sysBody.Children.Add(SwitchRow(L.T("Kalıntı bildirimleri", "Leftover notifications"), null, watcher.Settings.Notifications, on =>
+            sysBody.Children.Add(SwitchRow(L.T("Bildirimler", "Notifications"), L.T("Onay bekleyen oturum, bellek artışı, kalıntı", "Waiting sessions, memory growth, leftovers"), watcher.Settings.Notifications, on =>
             {
                 watcher.Settings = watcher.Settings with { Notifications = on };
                 SaveSettings();
@@ -704,6 +704,17 @@ public sealed partial class FlyoutWindow
             links.Children.Add(Button("X @umutc6230", () => Theme.Open("https://x.com/umutc6230"), Theme.Accent));
             links.Children.Add(Button("GitHub umutc6230", () => Theme.Open("https://github.com/umutc6230"), Theme.Accent));
             prodBody.Children.Add(links);
+            prodBody.Children.Add(Button(L.T("Güncellemeleri denetle", "Check for updates"), async () =>
+            {
+                update = (false, L.T("Denetleniyor...", "Checking..."));
+                Render();
+                update = await Updates.Check(Program.Version);
+                Render();
+            }, Theme.Accent).With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-7, 2, 0, 0); }));
+            if (update is { } u)
+                prodBody.Children.Add(u.Newer
+                    ? Button(u.Text + " ↗", () => Theme.Open(Updates.ReleasesPage), Theme.Warn).With(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-7, 4, 0, 0); })
+                    : Theme.Text(u.Text, 11, Theme.Secondary).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 6, 0, 0); }));
             into.Children.Add(SectionCard(L.T("Hakkında", "About"), prodBody));
 
             var privBody = new StackPanel();

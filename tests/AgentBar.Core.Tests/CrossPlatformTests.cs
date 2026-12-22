@@ -84,8 +84,8 @@ public sealed class MacOsBackendTests
     public void ParsePsSnapshot_ParsesStandardMacOsOutput()
     {
         var output = """
-              501     1  24576   0:02.50 Mon Dec  9 08:55:18 2026 /usr/local/bin/ollama
-             1200   501 102400   1:15.00 Mon Dec  9 08:56:00 2026 /Users/dev/.local/bin/claude
+              501     1  24576   0:02.50 Wed Dec  9 08:55:18 2026 /usr/local/bin/ollama
+             1200   501 102400   1:15.00 Wed Dec  9 08:56:00 2026 /Users/dev/.local/bin/claude
             """;
         var procs = MacOsPlatformBackend.ParsePsSnapshot(output);
 
@@ -99,13 +99,14 @@ public sealed class MacOsBackendTests
         Assert.Equal(501, procs[1].ParentPid);
         Assert.Equal("claude", procs[1].Image);
         Assert.True(procs[0].IsParentOf(procs[1]));
+        Assert.NotEqual(0, procs[0].CreateTime);
     }
 
     [Fact]
     public void ParsePsDetail_RejectsMismatchedCreateTime()
     {
-        var line = "Mon Dec  9 08:56:00 2026 /Users/dev/.local/bin/claude --resume";
-        var expected = MacOsPlatformBackend.ParseLstart("Mon Dec  9 08:56:00 2026");
+        var line = "Wed Dec  9 08:56:00 2026 /Users/dev/.local/bin/claude --resume";
+        var expected = MacOsPlatformBackend.ParseLstart("Wed Dec  9 08:56:00 2026");
 
         var ok = MacOsPlatformBackend.ParsePsDetail(line, expected);
         Assert.NotNull(ok);

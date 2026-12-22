@@ -43,6 +43,7 @@ public sealed partial class FlyoutWindow
 
         var chosen = bulk == Bulk.Confirm ? bulkTargets : all.Where(s => !bulkSkip.Contains(s.Key)).ToList();
         into.Children.Add(IdleSummaryCard(all, chosen, scan.System.TotalPhysical));
+        if (outcome != null) into.Children.Add(Note(outcome, Look.Warn));
 
         var idleJob = watcher.Closer.FindLatestByKey(IdleBulkKey);
         if (all.Count == 0 && idleJob == null)

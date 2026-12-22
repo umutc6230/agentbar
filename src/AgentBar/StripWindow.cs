@@ -86,13 +86,14 @@ public sealed class StripWindow : System.Windows.Window
                 ? System.Windows.Controls.Primitives.PlacementMode.Bottom
                 : System.Windows.Controls.Primitives.PlacementMode.Top;
         };
-        watcher.AppearanceChanged += () =>
+        void Appearance()
         {
             item.ContextMenu = Menu();
             Render();
             if (Panel.IsVisible) PlacePanel();
             Panel.Flyout.RefreshAppearance();
-        };
+        }
+        watcher.AppearanceChanged += Appearance;
         item.MouseEnter += (_, _) => hover.Start();
         item.MouseLeftButtonUp += (_, _) => Clicked();
 
@@ -107,11 +108,27 @@ public sealed class StripWindow : System.Windows.Window
             Render();
             keepOnTop.Start();
         };
-        Closed += (_, _) => UnregisterHotkey();
+        Closed += (_, _) =>
+        {
+            // strips of other monitors are rebuilt on every display change: leave nothing of the old one behind
+            UnregisterHotkey();
+            keepOnTop.Stop();
+            hover.Stop();
+            watcher.AppearanceChanged -= Appearance;
+            watcher.SettingsChanged -= ApplyHotkey;
+            watcher.Changed -= Render;
+            watcher.Changed -= Notify;
+            toast.CancelCountdown();
+            Panel.Close();
+            toast.Close();
+        };
+        // a full-screen app hides the strip: never close something behind it on a countdown nobody can see
+        IsVisibleChanged += (_, _) => { if (!IsVisible) toast.CancelCountdown(); };
         watcher.SettingsChanged += ApplyHotkey;
         watcher.Changed += Render;
         toast.Clicked = () => { ShowPanel(pin: true); Panel.Flyout.Open(FlyoutWindow.Page.Residues, null); };
-        watcher.Changed += () =>
+        watcher.Changed += Notify;
+        void Notify()
         {
             if (!Primary || !IsVisible || watcher.Last == null) return;   // one notice, not one per screen
             var wa = MonitorWorkArea();
@@ -124,7 +141,8 @@ public sealed class StripWindow : System.Windows.Window
                 if (idleCandidates.Count > 0)
                 {
                     toast.OfferAutoClose(idleCandidates, watcher.Settings.AutoCloseCountdownSeconds, StripRect(),
-                        confirm: items => RunAutoClose(items),
+                        confirm: items => watcher.RunAutoClose(items, autoIdle,
+                            (title, text) => { if (IsVisible) toast.ShowInfo(title, text, StripRect(), MonitorWorkArea()); }),
                         cancel: items => autoIdle.Snooze(items.Select(i => i.Session.Key), DateTime.UtcNow),
                         workArea: wa);
                     return;
@@ -137,7 +155,7 @@ public sealed class StripWindow : System.Windows.Window
             if (watcher.History.NextGrowth(watcher.Last.Sessions, watcher.TrendFor) is { } growth)
                 toast.ShowInfo(L.T("Bellek kullanımı artıyor", "Memory usage rising"), growth, StripRect(), wa);
             else toast.Offer(watcher.Residues, StripRect(), wa);
-        };
+        }
         if (Primary) SystemEvents.UserPreferenceChanged += (_, _) => Dispatcher.BeginInvoke(() => { watcher.ApplyAppearance(); });
     }
 
@@ -219,45 +237,6 @@ public sealed class StripWindow : System.Windows.Window
         var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         var r = Native.Rect(new WindowInteropHelper(this).Handle);
         return new Rect(r.Left / scale, r.Top / scale, r.Width / scale, r.Height / scale);
-    }
-
-    void RunAutoClose(IReadOnlyList<AutoIdleCandidate> items)
-    {
-        var scan = watcher.Last;
-        if (scan == null || items.Count == 0) return;
-        var list = items.ToList();
-        // Snooze first so a process that needs force-close does not re-trigger the countdown immediately.
-        autoIdle.Snooze(list.Select(i => i.Session.Key), DateTime.UtcNow);
-        var label = list.Count == 1 ? list[0].Session.Name : L.T($"{list.Count} boşta oturum", $"{list.Count} idle sessions");
-        watcher.Closer.StartBulk("auto:idle", label, list.Count, progress =>
-        {
-            int ok = 0, failed = 0, skipped = 0;
-            var why = new List<string>();
-            for (var i = 0; i < list.Count; i++)
-            {
-                var item = list[i];
-                progress(i, item.Session.Name);
-                var (res, reason) = watcher.CloseIdle(item);
-                if (res == ActionResult.Success) ok++;
-                else if (res is ActionResult.Blocked or ActionResult.AlreadyExited) { skipped++; why.Add(reason); }
-                else { failed++; why.Add(reason); }
-                progress(i + 1, item.Session.Name);
-            }
-            return (ok, failed, skipped, why);
-        }, closed =>
-        {
-            watcher.ScanNow();
-            if (closed > 0)
-                Dispatcher.BeginInvoke(() =>
-                {
-                    if (IsVisible)
-                        toast.ShowInfo(
-                            L.T($"{closed} boşta oturum kapatıldı", $"{closed} idle session(s) closed"),
-                            string.Join(", ", list.Take(3).Select(i => i.Session.Name)),
-                            StripRect(),
-                            MonitorWorkArea());
-                });
-        });
     }
 
     void PlacePanel()

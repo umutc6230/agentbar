@@ -40,14 +40,42 @@ public abstract class CardWindow : System.Windows.Window
         root.Children.Add(Card);
         Content = root;
         SourceInitialized += (_, _) => Native.MakeToolWindow(this);
+        PreviewKeyDown += (_, _) => byKeyboard = true;
+        PreviewMouseDown += (_, _) => byKeyboard = false;
     }
+
+    bool byKeyboard;
+
+    /// False during a mouse press: replacing the card then would lose the click.
+    protected static bool CanRefresh => Mouse.LeftButton != MouseButtonState.Pressed;
 
     protected void Paint(FrameworkElement body)
     {
+        var place = byKeyboard ? FocusPlace() : null;
         Card.Background = Theme.PanelBackground;
         Card.BorderBrush = Theme.PanelBorder;
         shadow.Opacity = Theme.Light ? 0.5 : 1;
         Card.Child = body;
+        if (place is { } f)
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => Controls(Card, f.Name).ElementAtOrDefault(f.Index)?.Focus());
+    }
+
+    /// Keyboard users keep their place when the card is redrawn: the same control, found again by its name.
+    (string Name, int Index)? FocusPlace()
+    {
+        if (Keyboard.FocusedElement is not Border b || !Card.IsAncestorOf(b)) return null;
+        var name = System.Windows.Automation.AutomationProperties.GetName(b);
+        return (name, Controls(Card, name).TakeWhile(x => x != b).Count());
+    }
+
+    static IEnumerable<Border> Controls(DependencyObject under, string name)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(under); i++)
+        {
+            var child = VisualTreeHelper.GetChild(under, i);
+            if (child is Border { Focusable: true } b && System.Windows.Automation.AutomationProperties.GetName(b) == name) yield return b;
+            foreach (var x in Controls(child, name)) yield return x;
+        }
     }
 
     protected double MeasureHeight(double max)
@@ -192,9 +220,17 @@ public sealed class PanelWindow : CardWindow
             if (IsVisible) tick.Start();
             else { tick.Stop(); Flyout.Close(force: true); }
         };
-        watcher.Changed += () => { if (IsVisible && !IsKeyboardFocusWithin) { Render(); Relayout?.Invoke(); } };
-        watcher.SettingsChanged += () => { if (IsVisible) { Render(); Relayout?.Invoke(); } };
-        watcher.Closer.Changed += () => { if (IsVisible) { Render(); Relayout?.Invoke(); } };
+        void Refresh() { if (IsVisible && CanRefresh) { Render(); Relayout?.Invoke(); } }
+        watcher.Changed += Refresh;
+        watcher.SettingsChanged += Refresh;
+        watcher.Closer.Changed += Refresh;
+        Closed += (_, _) =>
+        {
+            watcher.Changed -= Refresh;
+            watcher.SettingsChanged -= Refresh;
+            watcher.Closer.Changed -= Refresh;
+            Flyout.Close();
+        };
     }
 
     /// Set by the strip: re-lay the panel after its height changed.

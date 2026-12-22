@@ -34,6 +34,7 @@ public sealed partial class FlyoutWindow : CardWindow
     string? planLabel; // concise label shown in background close notifications
     Stage stage;
     string? outcome;
+    (bool Newer, string Text)? update;   // result of the last "check for updates" click
     bool confirmPurge;
 
     ScrollViewer? pageScroll;
@@ -51,8 +52,9 @@ public sealed partial class FlyoutWindow : CardWindow
                 expirationText.Text = TimeRemaining(current);
             watcher.Closer.PruneExpired(DateTime.UtcNow);
         });
-        watcher.Changed += () => { if (IsVisible && page is not Page.Details and not Page.Temp && !Holding && !IsKeyboardFocusWithin) Render(); };
-        watcher.Closer.Changed += () => { if (IsVisible && page is not Page.Details and not Page.Temp && !Holding && !IsKeyboardFocusWithin) Render(); };
+        void Refresh() { if (IsVisible && page is not Page.Details and not Page.Temp && !Holding && CanRefresh) Render(); }
+        watcher.Changed += Refresh;
+        watcher.Closer.Changed += Refresh;
         AddHandler(KeyDownEvent, (_, e) => { if (e.Key == Key.Escape) { Cancel(); e.Handled = true; } }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
@@ -211,6 +213,7 @@ public sealed partial class FlyoutWindow : CardWindow
     void AgentPage(ScanResult scan, StackPanel into)
     {
         var sessions = scan.Sessions.Where(s => s.Agent == agent && s.Kind == AgentKind.Agent).OrderByDescending(s => s.PrivateBytes).ToList();
+        if (outcome != null) into.Children.Add(Note(outcome, Look.Warn));
         if (sessions.Count == 0) { into.Children.Add(Note(L.T("Bu ajandan açık oturum kalmadı.", "No sessions of this agent are left."))); return; }
         for (var i = 0; i < sessions.Count; i++)
             into.Children.Add(SessionBlock(scan, sessions[i]));
@@ -391,7 +394,7 @@ public sealed partial class FlyoutWindow : CardWindow
             else
             {
                 var b = Button(L.T("Kapat...", "Close..."), () =>
-                    StartPlan(Actions.Plan(r.Proc, $"{r.Proc.Image} PID {r.Proc.Pid}", null, scan, DateTime.UtcNow, UserProtected()), key, r.Proc.Image), Look.Hot, !Holding);
+                    StartPlan(Actions.Plan(r.Proc, $"{r.Proc.Image} PID {r.Proc.Pid}", FindOwningSessionKey(scan, r.Proc.Id), scan, DateTime.UtcNow, UserProtected()), key, r.Proc.Image), Look.Hot, !Holding);
                 b.Margin = new Thickness(-7, 3, 0, 0);
                 b.HorizontalAlignment = HorizontalAlignment.Left;
                 sp.Children.Add(b);

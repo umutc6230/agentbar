@@ -138,15 +138,14 @@ public sealed class McpServer
                 // Consume remaining headers until the blank line.
                 string? header;
                 while ((header = input.ReadLine()) != null && header.Length > 0) { }
-                var buf = new char[len];
-                var read = 0;
-                while (read < len)
+                // the length counts UTF-8 bytes, not characters
+                var body = new StringBuilder();
+                for (var bytes = 0; bytes < len && input.Read() is >= 0 and var c;)
                 {
-                    var n = input.Read(buf, read, len - read);
-                    if (n <= 0) break;
-                    read += n;
+                    body.Append((char)c);
+                    bytes += c < 0x80 ? 1 : c < 0x800 || char.IsSurrogate((char)c) ? 2 : 3;
                 }
-                return read > 0 ? new string(buf, 0, read) : null;
+                return body.Length > 0 ? body.ToString() : null;
             }
             return line;
         }
@@ -165,7 +164,7 @@ public sealed class McpServer
             return ErrorResponse(null, -32600, "Invalid Request");
 
         var hasId = req.TryGetPropertyValue("id", out var idNode) && idNode != null;
-        var method = req["method"]?.GetValue<string>();
+        var method = req["method"] is JsonValue mv && mv.TryGetValue<string>(out var name) ? name : null;
         if (string.IsNullOrEmpty(method))
             return hasId ? ErrorResponse(idNode, -32600, "Invalid Request: missing method") : null;
 

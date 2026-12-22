@@ -50,7 +50,7 @@ public class P1Tests : IDisposable
         Assert.Equal("opus", root["model"]!.GetValue<string>());
         Assert.Contains("LimitBar", root["statusLine"]!.ToJsonString());
         Assert.Equal(2, root["hooks"]!["Notification"]!.AsArray().Count);
-        Assert.Single(root["hooks"]!["Stop"]!.AsArray().Where(x => x!.ToJsonString().Contains("AgentBar")));
+        Assert.Single(root["hooks"]!["Stop"]!.AsArray(), x => x!.ToJsonString().Contains("AgentBar"));
         Assert.Null(root["hooks"]!["PreToolUse"]);   // never on every tool call
         Assert.True(HookInstaller.Installed(path));
         Assert.True(File.Exists(path + ".agentbar.bak"));
