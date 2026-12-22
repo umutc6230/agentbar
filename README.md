@@ -80,7 +80,8 @@ Manager shows the processes but not **which agent session they belong to**. Agen
 
 ### See
 - **The strip.** One mark per running agent with its session count, the memory all agent sessions hold, an amber
-  ring for leftovers and an amber dot when an agent waits for you. Turns amber / red when free RAM runs low.
+  ring for leftovers and an amber dot when an agent waits for you. A small blue "c" marks the command-line variant
+  (Antigravity CLI). Turns amber / red when free RAM runs low.
 - **Overview panel.** RAM, CPU and commit at a glance, one row per agent ("Claude Code ×3 · 1 working · 2 idle"),
   idle sessions, services and ports.
 - **Sessions.** Every session with what started it (Claude desktop, TermFlow, Terminal, VS Code...), PID, age,

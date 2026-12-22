@@ -95,6 +95,14 @@ public class AgentsTests
         Assert.Null(AgentBar.Agents.Match(P(image), D(path, cmd)));
 
     [Fact]
+    public void AntigravityAndItsCliAreToldApart()
+    {
+        string Name(string id) => AgentBar.Agents.Builtin.First(s => s.Id == id).Name;
+        Assert.True(AgentBar.Agents.IsCli(Name("agy")));
+        Assert.False(AgentBar.Agents.IsCli(Name("antigravity")));
+    }
+
+    [Fact]
     public void WithoutPathOnlyImageOnlySignaturesMatch()
     {
         Assert.Null(AgentBar.Agents.Match(P("claude.exe"), null));              // could be the desktop app

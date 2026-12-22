@@ -194,18 +194,29 @@ public static class Marks
 
     static readonly Dictionary<string, Geometry> Cache = [];
 
-    /// The agent's mark, or its first letter in a small rounded box when there is no licensed mark.
+    /// The agent's mark, or its first letter in a small rounded box when there is no licensed mark; a CLI's box
+    /// carries a small "c", so Antigravity and Antigravity CLI do not look the same.
     public static Control Image(string agent, string name, double size, IBrush fill)
     {
         if (!Data.TryGetValue(agent, out var data))
         {
-            return new Border
+            var box = new Border
             {
                 Width = size, Height = size, CornerRadius = new CornerRadius(size / 4), BorderBrush = fill,
                 BorderThickness = new Thickness(1.2), VerticalAlignment = VerticalAlignment.Center,
                 Child = Look.Text(name.Length > 0 ? name[..1].ToUpperInvariant() : "?", size * 0.62, fill, FontWeight.Bold)
                     .With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center; }),
             };
+            if (!Agents.IsCli(name)) return box;
+            var cli = new Grid { Width = size, Height = size, Margin = new Thickness(0, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center };
+            cli.Children.Add(box);
+            // hangs outside the box; blue, because amber already means "waits for you"
+            cli.Children.Add(Look.Text("c", size * 0.75, Look.Accent, FontWeight.Bold).With(t =>
+            {
+                t.HorizontalAlignment = HorizontalAlignment.Right; t.VerticalAlignment = VerticalAlignment.Bottom;
+                t.Margin = new Thickness(0, 0, -size * 0.45, -size * 0.25);
+            }));
+            return cli;
         }
         if (!Cache.TryGetValue(agent, out var g)) { g = Geometry.Parse(data); Cache[agent] = g; }
         var canvas = new Canvas { Width = 24, Height = 24 };

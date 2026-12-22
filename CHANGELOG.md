@@ -5,6 +5,9 @@ All notable changes to AgentBar are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Letter marks of command-line agents carry a small blue "c", so Antigravity and Antigravity CLI no longer look the same.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

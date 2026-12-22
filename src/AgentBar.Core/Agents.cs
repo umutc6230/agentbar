@@ -89,6 +89,9 @@ public static class Agents
     /// Stdio MCP servers: each one runs for the session that started it.
     public static bool IsMcpServer(string agent) => agent is "mcp-server" or "windows-mcp";
 
+    /// The command-line variant of a product that also has an app (Antigravity and Antigravity CLI): letter marks add a small "c".
+    public static bool IsCli(string name) => name.EndsWith(" CLI", StringComparison.Ordinal);
+
     static readonly HashSet<string> Images =
         Builtin.SelectMany(s => s.Images).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
