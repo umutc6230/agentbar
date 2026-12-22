@@ -12,7 +12,7 @@ public class ProgramTests
     }
 
     [Fact]
-    public void VersionComesFromTheAssembly() => Assert.Equal("0.1.0", Program.Version);
+    public void VersionComesFromTheAssembly() => Assert.Equal("0.2.0", Program.Version);
 
     [Theory]
     [InlineData(null, "tr-TR", true)]

@@ -1,11 +1,10 @@
-using System.Text.Json;
 using Avalonia;
 
 namespace AgentBar.Desktop;
 
 public static class Program
 {
-    public const string Version = "0.1.0";
+    public const string Version = "0.2.0";
 
     [STAThread]
     public static int Main(string[] args)
@@ -34,8 +33,7 @@ public static class Program
                     return McpServer.RunStdio(Version);
 
                 case "--hook":
-                    Hooks.Receive(Console.In);
-                    return 0;
+                    return Hooks.ReceiveStdin();
 
                 case "--install-hook" or "--uninstall-hook":
                     // every agent with a hook format we know; each settings file is backed up first
@@ -54,16 +52,7 @@ public static class Program
 
     static int RunProbe(Settings settings)
     {
-        var scan = Scanner.Run(settings.Signatures(), cpuIntervalMs: 500);
-        var payload = new
-        {
-            platform = PlatformBackend.Current.Name,
-            version = Version,
-            scannedUtc = scan.AtUtc,
-            system = scan.System,
-            sessions = scan.Sessions,
-        };
-        Console.WriteLine(JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
+        Console.WriteLine(Scanner.ToJson(Scanner.Run(settings.Signatures())));
         return 0;
     }
 
@@ -92,5 +81,10 @@ public static class Program
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            // the process tree's "└": Avalonia 11.3 no longer finds a font for it by itself
+            .With(new Avalonia.Media.FontManagerOptions
+            {
+                FontFallbacks = [.. new[] { "Segoe UI Symbol", "DejaVu Sans", "Menlo" }.Select(f => new Avalonia.Media.FontFallback { FontFamily = f })],
+            })
             .LogToTrace();
 }
