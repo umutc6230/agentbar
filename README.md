@@ -14,7 +14,7 @@ or ports outlived their session. Close what you no longer need, with a separate 
 ![.NET 8](https://img.shields.io/badge/.NET-8-512BD4?logo=dotnet&logoColor=white)
 ![WPF](https://img.shields.io/badge/UI-WPF-68217A)
 ![C#](https://img.shields.io/badge/C%23-12-239120?logo=csharp&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-231%20passing-2EA043)
+![Tests](https://img.shields.io/badge/tests-261%20passing-2EA043)
 ![No telemetry](https://img.shields.io/badge/telemetry-none-555555)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -88,7 +88,7 @@ Manager shows the processes but not **which agent session they belong to**. Agen
 - **State and risk tags.** `● Working`, `○ Idle · 2 h`, `⏳ Waiting for you`, plus: may have unsaved work, port
   open to the network, shared process, high memory, GPU load, process running as administrator, encoded
   PowerShell command, several sessions in one project.
-- **Leftovers.** Processes still alive 60 s after their agent session ended, with a relation score and reasons.
+- **Leftovers.** Processes still alive 60 s after their agent session ended, MCP servers included, with a relation score and reasons.
 - **Services and ports.** Ollama, LM Studio, an OpenCode server, desktop AI apps and MCP servers, idle or active,
   with local model VRAM readouts, RAM growth sparklines and every listening port marked local-only or open to the network (click to open localhost ports in your browser).
 - **Memory loads.** PC-wide RAM consumers grouped by executable (`All` / `Closable` / `Non-agent`) with share-of-RAM bars, expandable PIDs and guarded close.
@@ -99,8 +99,9 @@ Manager shows the processes but not **which agent session they belong to**. Agen
 ### Act
 - **Close idle sessions.** One list for every agent; untick what to keep and confirm a gentle close. Each force close needs its own approval. Each one is checked again
   right before it closes and the result says what was skipped and why.
-- **Auto-close with a countdown (optional).** Set a global threshold or override it per detected agent. Activity and eligibility are checked again before closing. Once a session passes your idle threshold, a card counts down with
-  **Cancel** and **Close now**; Cancel snoozes it for 30 minutes. Only gentle closes, and never anything on your
+- **Auto-close with a countdown (optional).** Set a global threshold or override it per detected agent. Activity and eligibility are checked again before closing. Once a session passes your idle threshold, a card shows briefly, comes back for the last 10 seconds and offers
+  **Cancel** and **Close now**; Cancel snoozes it for 30 minutes. The countdown stops while a full-screen app hides the strip.
+  Time the PC slept or AgentBar was closed does not count as idle, and a session that ignores two gentle closes is left alone. Only gentle closes, and never anything on your
   **Never auto-close** list.
 - **Close a service or a port's process** when you pick it on purpose.
 - **Temporary files.** Old Playwright / Puppeteer browser profiles, npx caches and folders you add: only folders
@@ -134,6 +135,8 @@ editor from outside, so they are not listed. Add anything else under **Details >
   that free up. The plan expires after 60 s and is checked again right before acting, so a reused PID is never hit.
 - **Hard guards** that no setting can relax: system and shell processes, shared tools (VS Code, Antigravity IDE,
   Docker...), other users' and elevated processes, processes of another live session, AgentBar itself.
+- **A session closes with the MCP servers it started itself.** Shared services started from it (Ollama, LM Studio, an
+  OpenCode server) keep running, and another agent session inside its tree blocks the close.
 - **Gentle first.** A window close or Ctrl+C (through a helper that refuses a console shared with anything else);
   a force close needs a second confirmation.
 - **Audited.** Every action is written to `%LOCALAPPDATA%\agentbar\audit.jsonl` before it happens. If the log
@@ -204,7 +207,7 @@ Everything lives in **Details** (bottom-left of the panel). Preferences are stor
 | Settings > Show on every monitor | A strip on every taskbar. |
 | Settings > Auto-close idle | Off by default. Threshold 15-120 min, countdown 30-120 s, optionally idle services too. |
 | Settings > Exclusions & protection | Never auto-close list; extra protected processes (never closed, not even by hand). |
-| Settings > Notifications & system | Leftover notices, stay awake while an agent works, WSL agents. |
+| Settings > Notifications & system | Notices (waiting sessions, memory growth, leftovers), stay awake while an agent works, WSL agents. |
 | Hooks | Install / remove hooks for Claude Code, Gemini CLI and Codex (Codex asks you to trust them once with `/hooks`). |
 | AI | OpenRouter key (checked, then stored encrypted with Windows DPAPI; never shown again), model list with a free-only filter, Test. |
 | Activity | Last actions, temporary-file cleanup, JSON / CSV export, log folder, clear history. |
@@ -224,7 +227,7 @@ Everything lives in **Details** (bottom-left of the panel). Preferences are stor
 | `AgentBar.exe --version` / `--help` | Version, product owner, usage. |
 
 `--probe` output: `system` (RAM, commit, CPU, agent and service memory, capacity estimate) and `sessions[]` with
-`processes[]` (root first) and `ports[]` (`loopback`, `any` or `lan`). Unknown values are `null`, never 0.
+`processes[]` (root first), `ports[]` (`loopback`, `any` or `lan`) and `owner` (key of the session it runs under). Unknown values are `null`, never 0.
 
 ## Architecture
 
@@ -266,8 +269,8 @@ flowchart LR
 
 ```text
 agentbar/
-├── src/AgentBar/
-│   ├── Program.cs              entry point, single instance, command-line modes
+├── src/AgentBar.Core/          shared by every platform
+│   ├── Platform/               Windows, Linux and macOS backends
 │   ├── Processes.cs            every process in one NtQuerySystemInformation call
 │   ├── ProcDetails.cs          image path and command line (in memory only)
 │   ├── ProcTree.cs             parent links verified by creation time
@@ -276,17 +279,23 @@ agentbar/
 │   ├── Ownership.cs            which process belongs to which session
 │   ├── Watcher.cs              background scans, idle times, settings, state
 │   ├── Residues.cs             leftover candidates and their score
-│   ├── Actions.cs              guards, plans, gentle / forced close, audit
+│   ├── Guard.cs                what may never be closed
+│   ├── Actions.cs              plans, gentle / forced close, audit
 │   ├── AutoIdle.cs             countdown auto-close of idle sessions
 │   ├── Hooks.cs                hook receiver and installer
 │   ├── Cleanup.cs              temporary folders to the Recycle Bin
 │   ├── Ai.cs                   OpenRouter client, DPAPI key store
-│   ├── Security.cs             elevated / encoded-command observations
+│   ├── McpServer.cs            read-only MCP server
+│   ├── Updates.cs              release check, only on click
+│   └── Security.cs             elevated / encoded-command observations
+├── src/AgentBar/               Windows app (WPF)
+│   ├── Program.cs              entry point, single instance, command-line modes
 │   ├── StripWindow.cs          the taskbar strip
 │   ├── PanelWindow.cs          the overview panel
 │   ├── FlyoutWindow*.cs        side cards: sessions, idle, services, details
 │   └── ToastWindow.cs          countdown and notice cards
-├── tests/AgentBar.Tests/       xUnit tests (173)
+├── src/AgentBar.Desktop/       Linux and macOS app (Avalonia), same cards
+├── tests/                      xUnit tests: Core on every platform, AgentBar on Windows
 ├── assets/                     icon (SVG source and .ico)
 ├── docs/screenshots/           README screenshots
 ├── PRD.md                      product requirements (Turkish)
@@ -295,7 +304,7 @@ agentbar/
 
 ## Privacy
 
-- **Local only.** No telemetry, no administrator rights. When Ollama or LM Studio is detected, AgentBar queries its local HTTP endpoint on 127.0.0.1 for loaded models. Optional AI model listing, tests and explanations contact OpenRouter on request. Explanations use data_collection deny.
+- **Local only.** No telemetry, no administrator rights. When Ollama or LM Studio is detected, AgentBar queries its local HTTP endpoint on 127.0.0.1 for loaded models. **Check for updates** in Details > About asks the GitHub releases API, only when you click it. Optional AI model listing, tests and explanations contact OpenRouter on request. Explanations use data_collection deny.
 - **Command-line privacy.** Command lines are read in memory to recognise agents and never stored, logged,
   printed or exported; anything that looks like a key is masked. The optional AI integration uses the configured API key or OPENROUTER_API_KEY. Hook records exclude prompts and source code.
 - **What the AI sees.** The agent name, state, process names, port numbers and tags. Never command lines, paths or

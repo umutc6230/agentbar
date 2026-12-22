@@ -389,7 +389,8 @@ ek_oturum      = floor(kullanilabilir / oturum_basi)
   yeniden doğrulanır; değişmişse işlem engellenir ve audit'e yazılır.
 - **FR-A02 (P0) Hard guard'lar (ayarlardan gevşetilemez):**
   - OS kritik süreçleri, `SYSTEM`/başka kullanıcı süreçleri, yükseltilmiş süreçler, AgentBar'un kendisi.
-  - Paylaşılan servisler, başka canlı oturuma bağlı süreçler, koruma listesi.
+  - Paylaşılan servisler, başka canlı oturuma bağlı süreçler, koruma listesi. İstisna (kullanıcı kararı
+    2026-12-22): oturumun kendi başlattığı MCP sunucuları oturumla birlikte kapanır.
   - Düşük ilişki puanlı, kimliği doğrulanamayan ya da oluşturulma zamanı değişen süreçler.
   - Etki alanı bilinmeyen ağaç kapatması.
   - Canlı bir ajanın kök süreci (yalnız managed oturumda "Durdur" ile, ayrı akış).
