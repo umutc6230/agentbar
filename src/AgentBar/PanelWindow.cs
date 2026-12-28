@@ -54,7 +54,7 @@ public abstract class CardWindow : System.Windows.Window
         var place = byKeyboard ? FocusPlace() : null;
         Card.Background = Theme.PanelBackground;
         Card.BorderBrush = Theme.PanelBorder;
-        shadow.Opacity = Theme.Light ? 0.5 : 1;
+        shadow.Opacity = Theme.HighContrast ? 0 : Theme.Light ? 0.5 : 1;
         Card.Child = body;
         if (place is { } f)
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => Controls(Card, f.Name).ElementAtOrDefault(f.Index)?.Focus());
@@ -251,18 +251,21 @@ public sealed class PanelWindow : CardWindow
 
     internal Rect CurrentWorkArea { get; private set; } = SystemParameters.WorkArea;
 
-    public void Place(Rect anchor, Rect workArea)
+    /// <param name="aboveOrBelow">The opener is a part of the dock or the island: never beside it, whatever its shape.</param>
+    public void Place(Rect anchor, Rect workArea, bool aboveOrBelow = false)
     {
         CurrentWorkArea = workArea;
-        var h = MeasureHeight(workArea.Height - 16);
-        double x, y;
-        if (anchor.Width > anchor.Height)
+        double h, x, y;
+        if (aboveOrBelow || anchor.Width > anchor.Height)
         {
-            x = Math.Min(Math.Max(anchor.Left + anchor.Width / 2 - CardWidth / 2, workArea.Left + 8), workArea.Right - CardWidth - 8);
-            y = anchor.Top < workArea.Top + workArea.Height / 2 ? anchor.Bottom + 5 : anchor.Top - 5 - (h - 2 * Shadow);
+            var from = new DipRect(anchor.X, anchor.Y, anchor.Width, anchor.Height);
+            var work = new DipRect(workArea.X, workArea.Y, workArea.Width, workArea.Height);
+            h = MeasureHeight(Math.Max(120, Math.Min(workArea.Height - 16, EdgeLayout.CardRoom(from, work))));
+            (x, y) = EdgeLayout.PlaceCard(from, work, CardWidth, h - 2 * Shadow);
         }
         else
         {
+            h = MeasureHeight(workArea.Height - 16);
             x = anchor.Left < workArea.Left + workArea.Width / 2 ? anchor.Right + 5 : anchor.Left - 5 - CardWidth;
             y = Math.Max(workArea.Top + 8, Math.Min(anchor.Bottom - (h - 2 * Shadow), workArea.Bottom - (h - 2 * Shadow) - 8));
         }

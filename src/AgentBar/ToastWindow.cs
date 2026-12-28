@@ -68,6 +68,9 @@ public sealed class ToastWindow : CardWindow
 
     readonly HashSet<string> toldWaiting = [];
 
+    /// These prompts are already on the status island: they get no card, now or after the island is turned off.
+    public void SkipWaiting(IEnumerable<string> ids) => toldWaiting.UnionWith(ids);
+
     /// A Claude Code session started waiting for the user (hook): once per prompt, no cooldown.
     public bool OfferWaiting(IReadOnlyList<(string Id, string Label)> waiting, Rect strip, Rect? workArea = null, Action? onClick = null)
     {

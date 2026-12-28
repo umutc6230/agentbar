@@ -5,7 +5,20 @@ All notable changes to AgentBar are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Agent dock (Windows, optional): one icon per agent with its open sessions, waiting sessions and state, pinned agents
+  in your own order, a searchable session list and the overview panel.
+- Status island (Windows, optional): the agent that waits for you or has just finished, at the top of the primary
+  screen.
+- Settings > View on the primary screen: Strip (default), Dock or Island. The dock or the island takes the place of the
+  taskbar strip.
+
+### Fixed
+- Showing a session goes to its own Windows Terminal window when that terminal has several windows.
+- Only one overview panel is open at a time when strips are shown on every monitor.
+
 ### Changed
+- High contrast: cards are opaque and have no shadow.
 - Letter marks of command-line agents carry a small blue "c", so Antigravity and Antigravity CLI no longer look the same.
 
 ## [0.2.0] - 2026-12-22
