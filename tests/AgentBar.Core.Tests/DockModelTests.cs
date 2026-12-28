@@ -129,7 +129,7 @@ public sealed class DockModelTests
     {
         var scan = Scan(S("codex", "Codex", 101), S("codex", "Codex", 102), S("gemini", "Gemini CLI", 30));
         var rows = DockModel.Rows(scan, "codex", query, Quiet,
-            s => s.RootPid == 101 ? new HookState("Stop", @"C:\secret\İhale-Takip", Now) : null);
+            s => s.RootPid == 101 ? new HookState("Stop", Path.Combine("secret", "İhale-Takip"), Now) : null);
         Assert.Equal(pids, string.Join(',', rows.Select(r => r.Session.RootPid)));
         Assert.All(rows, r => Assert.DoesNotContain("secret", r.Project ?? ""));
     }
