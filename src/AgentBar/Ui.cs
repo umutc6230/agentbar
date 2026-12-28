@@ -86,7 +86,12 @@ public static class Theme
     }
 
     // shortcut: a flat translucent fill, not a live acrylic blur (DWM backdrops do not work on WPF layered windows).
-    public static Brush PanelBackground => Solid(Light ? Color.FromArgb(0xF0, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xF0, 0x24, 0x24, 0x27));
+    public static Brush PanelBackground => HighContrast ? Surface : Solid(Light ? Color.FromArgb(0xF0, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xF0, 0x24, 0x24, 0x27));
+    /// The same colour without transparency, for views that sit on any wallpaper; plain white or black in high contrast.
+    public static Brush Surface => HighContrast ? (Light ? Brushes.White : Brushes.Black)
+        : Solid(Light ? Color.FromRgb(0xF3, 0xF3, 0xF3) : Color.FromRgb(0x24, 0x24, 0x27));
+    public static bool HighContrast => SystemParameters.HighContrast;
+    public static Brush LoadColour(LoadSpec spec) => Solid(Color.FromRgb(spec.R, spec.G, spec.B));
     public static Brush PanelBorder => Light ? Fg(0.14) : Fg(0.22);
 
     internal const double ScrollBarHitWidth = 9;
@@ -346,6 +351,14 @@ public static class Theme
             Width = width, Height = height, VerticalAlignment = VerticalAlignment.Center,
         };
     }
+
+    static readonly Geometry HourglassShape = Geometry.Parse("F1 M1 0H11V1.6H10.2C10.2 4.4 8.4 5.4 7.4 6C8.4 6.6 10.2 7.6 10.2 10.4H11V12H1V10.4H1.8C1.8 7.6 3.6 6.6 4.6 6C3.6 5.4 1.8 4.4 1.8 1.6H1Z");
+
+    /// "Waits for you", drawn by us so it stays readable at 8 px.
+    public static FrameworkElement Hourglass(double size, Brush fill) => new WpfPath
+    {
+        Data = HourglassShape, Fill = fill, Width = size, Height = size, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center,
+    };
 
     /// Smoothly rotating 240-degree arc spinner; phase-synced to TickCount64 so re-renders never stutter.
     public static FrameworkElement Spinner(double size, Brush brush)

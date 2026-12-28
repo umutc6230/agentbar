@@ -34,6 +34,13 @@ public sealed class StripWindow : System.Windows.Window
     /// The taskbar this strip sits on: zero for the primary one, else a Shell_SecondaryTrayWnd (another monitor).
     readonly IntPtr secondaryTray;
     bool Primary => secondaryTray == IntPtr.Zero;
+
+    /// The agent dock and the status island; the primary strip owns the only ones.
+    readonly DesktopViews? views;
+    /// Neither the strip nor a view in its place is on screen: a full-screen app is in front.
+    bool Away => !IsVisible && views?.Showing != true;
+    Func<Rect>? panelOpener;          // the part of the dock or the island the panel hangs on; null: this strip
+    static StripWindow? panelOwner;   // the strip whose panel was opened last: only one panel at a time
     const int HotkeyId = 0x4142;
     const int WmHotkey = 0x0312;
     bool hotkeyRegistered;
@@ -106,6 +113,7 @@ public sealed class StripWindow : System.Windows.Window
                 ApplyHotkey();
             }
             Render();
+            views?.Apply();
             keepOnTop.Start();
         };
         Closed += (_, _) =>
@@ -119,18 +127,19 @@ public sealed class StripWindow : System.Windows.Window
             watcher.Changed -= Render;
             watcher.Changed -= Notify;
             toast.CancelCountdown();
+            views?.Dispose();
+            if (panelOwner == this) panelOwner = null;
             Panel.Close();
             toast.Close();
         };
-        // a full-screen app hides the strip: never close something behind it on a countdown nobody can see
-        IsVisibleChanged += (_, _) => { if (!IsVisible) toast.CancelCountdown(); };
         watcher.SettingsChanged += ApplyHotkey;
         watcher.Changed += Render;
-        toast.Clicked = () => { ShowPanel(pin: true); Panel.Flyout.Open(FlyoutWindow.Page.Residues, null); };
+        if (Primary) views = new DesktopViews(watcher, this);   // before Notify: it asks whether the island shows the event
+        toast.Clicked = () => { ShowPanel(pin: true); if (Panel.IsVisible) Panel.Flyout.Open(FlyoutWindow.Page.Residues, null); };
         watcher.Changed += Notify;
         void Notify()
         {
-            if (!Primary || !IsVisible || watcher.Last == null) return;   // one notice, not one per screen
+            if (!Primary || Away || watcher.Last == null) return;   // one notice, not one per screen
             var wa = MonitorWorkArea();
             if (toast.IsCountdownActive && toast.CountdownItems.Any(i => !watcher.StillIdle(watcher.Last, i)))
                 toast.CancelCountdown();
@@ -142,7 +151,7 @@ public sealed class StripWindow : System.Windows.Window
                 {
                     toast.OfferAutoClose(idleCandidates, watcher.Settings.AutoCloseCountdownSeconds, StripRect(),
                         confirm: items => watcher.RunAutoClose(items, autoIdle,
-                            (title, text) => { if (IsVisible) toast.ShowInfo(title, text, StripRect(), MonitorWorkArea()); }),
+                            (title, text) => { if (!Away) toast.ShowInfo(title, text, StripRect(), MonitorWorkArea()); }),
                         cancel: items => autoIdle.Snooze(items.Select(i => i.Session.Key), DateTime.UtcNow),
                         workArea: wa);
                     return;
@@ -151,7 +160,8 @@ public sealed class StripWindow : System.Windows.Window
             if (!watcher.Settings.Notifications || Panel.IsVisible || toast.IsCountdownActive) return;
             var waiting = watcher.Last.Sessions.Where(s => watcher.HookFor(s)?.InputRequired == true)
                 .Select(s => (s.Key + watcher.HookFor(s)!.AtUtc.Ticks, s.Name + (watcher.HookFor(s)!.Project is { } p ? " · " + p : ""))).ToList();
-            if (toast.OfferWaiting(waiting, StripRect(), wa, onClick: () => JumpToAttention())) return;
+            if (views?.IslandShows == true) toast.SkipWaiting(waiting.Select(w => w.Item1));
+            else if (toast.OfferWaiting(waiting, StripRect(), wa, onClick: () => JumpToAttention())) return;
             if (watcher.History.NextGrowth(watcher.Last.Sessions, watcher.TrendFor) is { } growth)
                 toast.ShowInfo(L.T("Bellek kullanımı artıyor", "Memory usage rising"), growth, StripRect(), wa);
             else toast.Offer(watcher.Residues, StripRect(), wa);
@@ -216,13 +226,38 @@ public sealed class StripWindow : System.Windows.Window
                 ? L.T("⏳ Öne getirildi", "⏳ Focused")
                 : L.T("✓ Öne getirildi", "✓ Focused");
             var label = target.Session.Name + (target.Project is { } proj ? " · " + proj : "");
-            if (IsVisible) toast.ShowInfo(title, label, StripRect(), MonitorWorkArea());
+            if (!Away) toast.ShowInfo(title, label, StripRect(), MonitorWorkArea());
         }
         else
         {
             ShowPanel(pin: true);
-            Panel.Flyout.Open(FlyoutWindow.Page.Agent, target.Session.Agent);
+            if (Panel.IsVisible) Panel.Flyout.Open(FlyoutWindow.Page.Agent, target.Session.Agent);
         }
+        views?.Refresh();   // a finished turn that was jumped to leaves the island now, not after the next scan
+    }
+
+    /// The dock, the island and their list: goes to this session and no other. Its finished turn counts as seen only
+    /// once its window is in front; a prompt keeps waiting until the agent itself reports an answer.
+    internal FocusResult GoTo(SessionView session, AttentionItem? item = null)
+    {
+        if (watcher.Last is not { } scan) return FocusResult.NoWindow;
+        var result = Native.FocusSession(scan, session);
+        if (result == FocusResult.Closed) watcher.ScanNow();
+        if (result != FocusResult.Shown) return result;
+        item ??= watcher.AttentionItems.FirstOrDefault(i => i.Session.Key == session.Key);
+        if (item != null) watcher.Attention.MarkSeen(item);
+        if (HoldPanel?.Invoke() != true) HidePanel(evenIfPinned: true);
+        views?.Refresh();
+        return result;
+    }
+
+    /// The overview button of the dock and the island: the same panel as the strip's, hung on that button.
+    internal void TogglePanel(Func<Rect> opener)
+    {
+        if (Panel.IsVisible) { HidePanel(evenIfPinned: true); return; }
+        panelOpener = opener;
+        ShowPanel(pin: true);
+        if (!Panel.IsVisible) panelOpener = null;   // another screen's panel is busy with a confirmation
     }
 
     /// The strip's own rectangle, in device-independent units.
@@ -242,18 +277,36 @@ public sealed class StripWindow : System.Windows.Window
     void PlacePanel()
     {
         Panel.Render();
-        Panel.Place(StripRect(), MonitorWorkArea());
+        PlaceOnly();
+    }
+
+    void PlaceOnly() => Panel.Place(panelOpener?.Invoke() ?? StripRect(), MonitorWorkArea(), aboveOrBelow: panelOpener != null);
+
+    /// The cursor is on what the panel hangs on: that click is the opener's own business.
+    bool OverOpener(Native.POINT p)
+    {
+        if (panelOpener == null) return false;
+        var r = panelOpener();
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        return new Rect(r.X * scale, r.Y * scale, r.Width * scale, r.Height * scale).Contains(p.X, p.Y);
     }
 
     public void ShowPanel(bool pin = false)
     {
         if (!Panel.IsVisible)
         {
+            if (panelOwner is { } other && other != this && other.Panel.IsVisible)
+            {
+                // a pinned panel or a confirmation on another screen is not dropped for a passing cursor
+                if (other.HoldPanel?.Invoke() == true || (other.pinned && !pin)) return;
+                other.HidePanel(evenIfPinned: true);
+            }
+            panelOwner = this;
             watcher.Interval = TimeSpan.FromSeconds(2);   // PRD FR-R04: faster while someone is looking
             watcher.ScanNow();
             PlacePanel();
             Panel.Show();
-            item.Background = Theme.Fg(0.1);
+            if (panelOpener == null) item.Background = Theme.Fg(0.1);
         }
         if (pin)
         {
@@ -269,6 +322,7 @@ public sealed class StripWindow : System.Windows.Window
         if (HoldPanel?.Invoke() == true && !evenIfPinned) return;
         pinned = false;
         leftAt = null;
+        panelOpener = null;
         Panel.Hide();
         watcher.Interval = TimeSpan.FromSeconds(5);
         item.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
@@ -290,7 +344,7 @@ public sealed class StripWindow : System.Windows.Window
     void Track()
     {
         var p = Native.Cursor();
-        var overItem = Native.Rect(new WindowInteropHelper(this).Handle).Contains(p);
+        var overItem = IsVisible && Native.Rect(new WindowInteropHelper(this).Handle).Contains(p);
         var overPanel = Panel.IsVisible && (Native.Rect(new WindowInteropHelper(Panel).Handle).Contains(p)
             || Panel.Flyout.IsVisible && Native.Rect(new WindowInteropHelper(Panel.Flyout).Handle).Contains(p));
         var now = DateTime.Now;
@@ -305,7 +359,7 @@ public sealed class StripWindow : System.Windows.Window
         if (pinned || Panel.Flyout.IsVisible || HoldPanel?.Invoke() == true)
         {
             // a confirmation on screen survives the cursor leaving, but not a click elsewhere
-            if (Native.MousePressed(ref lastClickEpoch) && !overItem && !overPanel && !Native.OwnMenuOpen())
+            if (Native.MousePressed(ref lastClickEpoch) && !overItem && !overPanel && !OverOpener(p) && !Native.OwnMenuOpen())
                 HidePanel(evenIfPinned: true);
             return;
         }
@@ -375,7 +429,7 @@ public sealed class StripWindow : System.Windows.Window
         }
         item.Child = row;
         Position(force: true);
-        if (Panel.IsVisible) Panel.Place(StripRect(), MonitorWorkArea());
+        if (Panel.IsVisible) PlaceOnly();
     }
 
     /// Sits on the taskbar just left of the notification area, or of LimitBar's strip when it runs; re-asserted
@@ -385,12 +439,18 @@ public sealed class StripWindow : System.Windows.Window
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
-        if (Native.FullScreenAppInFront())
+        var covered = Native.FullScreenAppInFront();
+        views?.Follow(covered);
+        if (covered)
         {
-            if (IsVisible) { HidePanel(evenIfPinned: true); Hide(); }
+            toast.CancelCountdown();   // never close something on a countdown nobody can see
+            if (IsVisible || Panel.IsVisible) HidePanel(evenIfPinned: true);
+            if (IsVisible) Hide();
             return;
         }
-        if (!IsVisible) Show();
+        // the dock or the island stands in for the strip; it comes back when they have nothing to show
+        var replaced = views?.Showing == true;
+        if (replaced == IsVisible) { if (replaced) Hide(); else Show(); }
         Native.RECT tb, notify;
         if (Primary) tb = Native.Taskbar(out notify);
         else
@@ -417,11 +477,11 @@ public sealed class StripWindow : System.Windows.Window
         var y = horizontal ? tb.Top : neighbour.Top - hPx;
         Width = wDip;
         Height = hPx / scale;
-        Native.SetTopmost(hwnd, x, y, wPx, hPx);
+        Native.SetTopmost(hwnd, x, y, wPx, hPx, show: !replaced);   // notice cards open here even while it is hidden
     }
 
     /// Right-click: version, who made it, quit. Settings and details come with the panel (M1).
-    ContextMenu Menu()
+    internal ContextMenu Menu()
     {
         var m = new ContextMenu();
         MenuItem Item(string header, Action? a = null)
@@ -583,8 +643,8 @@ static partial class Native
         return null;
     }
 
-    public static void SetTopmost(IntPtr h, int x, int y, int w, int hgt) =>
-        SetWindowPos(h, HWND_TOPMOST, x, y, w, hgt, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    public static void SetTopmost(IntPtr h, int x, int y, int w, int hgt, bool show = true) =>
+        SetWindowPos(h, HWND_TOPMOST, x, y, w, hgt, SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : 0));
 
     /// True when nothing topmost and visible sits above `h` (the taskbar raises itself when clicked).
     public static bool IsTopmostAbove(IntPtr h)

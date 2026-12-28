@@ -393,6 +393,18 @@ public sealed partial class FlyoutWindow
             appearanceBody.Children.Add(PreferenceRow(L.T("Tema", "Theme"), watcher.Settings.Appearance,
                 [(null, automatic), ("light", L.T("Açık", "Light")), ("dark", L.T("Koyu", "Dark"))],
                 (settings, value) => settings with { Appearance = value }));
+            var view = watcher.Settings.AgentDock ? "dock" : watcher.Settings.StatusIsland ? "island" : null;
+            appearanceBody.Children.Add(PreferenceRow(L.T("Ana ekrandaki görünüm", "View on the primary screen"), view,
+                [(null, L.T("Şerit", "Strip")), ("dock", "Dock"), ("island", L.T("Ada", "Island"))],
+                (settings, value) => settings with { AgentDock = value == "dock", StatusIsland = value == "island" }));
+            appearanceBody.Children.Add(Theme.Text(view switch
+            {
+                "dock" => L.T("Ekranın altında açık ajanlar; tıklayınca oturumuna gider.",
+                    "Open agents at the bottom of the screen; a click goes to the session."),
+                "island" => L.T("Ekranın üstünde bekleyen ya da biten ajan (hook gerekir). Açık oturum yokken şerit görünür.",
+                    "The agent that waits or finished, at the top of the screen (needs hooks). Without open sessions the strip shows."),
+                _ => L.T("Görev çubuğunda, bildirim alanının solunda.", "On the taskbar, left of the notification area."),
+            }, 10.5, Theme.Tertiary).With(t => { t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, -3, 0, 6); }));
             appearanceBody.Children.Add(SwitchRow(
                 L.T("Kartlarda piksel yük vurgusu", "Pixel load glow on cards"),
                 L.T("Ajan, servis ve RAM kartlarında yüke göre piksel radyal arkaplan gösterir.",

@@ -14,7 +14,7 @@ or ports outlived their session. Close what you no longer need, with a separate 
 ![.NET 8](https://img.shields.io/badge/.NET-8-512BD4?logo=dotnet&logoColor=white)
 ![WPF](https://img.shields.io/badge/UI-WPF-68217A)
 ![C#](https://img.shields.io/badge/C%23-12-239120?logo=csharp&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-261%20passing-2EA043)
+![Tests](https://img.shields.io/badge/tests-320%20passing-2EA043)
 ![No telemetry](https://img.shields.io/badge/telemetry-none-555555)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -74,7 +74,26 @@ Manager shows the processes but not **which agent session they belong to**. Agen
   </tr>
 </table>
 
-<sub>Real screenshots of AgentBar 0.1.0 on Windows 11 (English UI). Private project-folder names are blurred.</sub>
+<table>
+  <tr>
+    <td align="center"><b>Agent dock (optional)</b><br><sub>sessions, waiting and working at a glance</sub></td>
+    <td align="center"><b>Status island (optional)</b><br><sub>who has waited longest for you</sub></td>
+    <td align="center"><b>Session list</b><br><sub>opens from the dock, searchable</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/dock-dark.png" alt="Agent dock, dark theme" width="235"></td>
+    <td align="center"><img src="docs/screenshots/island-dark.png" alt="Status island, dark theme" width="250"></td>
+    <td align="center"><img src="docs/screenshots/session-list-dark.png" alt="Session list, dark theme" width="300"></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/dock-light.png" alt="Agent dock, light theme" width="235"></td>
+    <td align="center"><img src="docs/screenshots/island-light.png" alt="Status island, light theme" width="250"></td>
+    <td align="center"><img src="docs/screenshots/session-list-light.png" alt="Session list, light theme" width="300"></td>
+  </tr>
+</table>
+
+<sub>Real screenshots of AgentBar 0.1.0 on Windows 11 (English UI). Private project-folder names are blurred.
+The dock, island and session list are drawn by the app itself with made-up sessions.</sub>
 
 ## Features
 
@@ -82,6 +101,10 @@ Manager shows the processes but not **which agent session they belong to**. Agen
 - **The strip.** One mark per running agent with its session count, the memory all agent sessions hold, an amber
   ring for leftovers and an amber dot when an agent waits for you. A small blue "c" marks the command-line variant
   (Antigravity CLI). Turns amber / red when free RAM runs low.
+- **Agent dock (optional).** One icon per agent at the bottom of the primary screen, with its open sessions and state.
+  One session: a click goes to it. Several: pick from a searchable list, those waiting for you on top.
+- **Status island (optional).** A small capsule at the top of the primary screen: the agent that has waited longest for
+  you, else the one that just finished, else how many agents run. A click goes to that session.
 - **Overview panel.** RAM, CPU and commit at a glance, one row per agent ("Claude Code ×3 · 1 working · 2 idle"),
   idle sessions, services and ports.
 - **Sessions.** Every session with what started it (Claude desktop, TermFlow, Terminal, VS Code...), PID, age,
@@ -186,6 +209,7 @@ dotnet publish src/AgentBar.Desktop -c Release -r linux-x64 --self-contained tru
 | --- | --- | --- | --- |
 | Panel, side cards, close plans, audit, hooks, idle auto-close | yes | yes | yes |
 | Taskbar strip | yes | tray icon instead | menu bar icon instead |
+| Agent dock, status island | optional | no | no |
 | Launch at login | `Run` key | `~/.config/autostart` | `~/Library/LaunchAgents` |
 | Show (bring the session's window to front) | yes | X11 with `wmctrl` | yes (System Events) |
 | Stay awake while an agent works | power request | `systemd-inhibit` | `caffeinate` |
@@ -206,12 +230,38 @@ Everything lives in **Details** (bottom-left of the panel). Preferences are stor
 | Settings > Display & language | Automatic follows Windows; or Türkçe / English. Applies at once. |
 | Settings > Theme | Automatic (Windows), Light or Dark. |
 | Settings > Show on every monitor | A strip on every taskbar. |
+| Settings > View on the primary screen | Strip (default), Dock or Island. Applies at once. |
 | Settings > Auto-close idle | Off by default. Threshold 15-120 min, countdown 30-120 s, optionally idle services too. |
 | Settings > Exclusions & protection | Never auto-close list; extra protected processes (never closed, not even by hand). |
 | Settings > Notifications & system | Notices (waiting sessions, memory growth, leftovers), stay awake while an agent works, WSL agents. |
 | Hooks | Install / remove hooks for Claude Code, Gemini CLI and Codex (Codex asks you to trust them once with `/hooks`). |
 | AI | OpenRouter key (checked, then stored encrypted with Windows DPAPI; never shown again), model list with a free-only filter, Test. |
 | Activity | Last actions, temporary-file cleanup, JSON / CSV export, log folder, clear history. |
+
+### Agent dock and status island
+
+Windows only. **Details > Settings > Display & language > View on the primary screen** picks one of three: **Strip** (the
+default, on the taskbar), **Dock** or **Island**. The dock or the island then takes the place of the strip; their
+right-click menu has everything the strip's has, including Quit. Taskbar strips on other monitors stay.
+
+**Agent dock**
+
+- The number is the count of open sessions, the hourglass how many wait for you, a filled dot means one is working.
+- **Pin** (right-click an icon) keeps an agent on the dock when it is closed; it is then dimmed. AgentBar never starts it.
+- What does not fit goes behind **+N**; the last button opens the overview panel.
+- The session list searches agent names, PIDs and project folder names of all open sessions. Arrow keys, Enter and Esc
+  work; nothing you type is kept.
+
+**Status island**
+
+- "Waiting for you" and "Finished its turn" come from the agents' own [hooks](#configuration) (Details > Hooks). Without
+  hooks the island only shows the summary. It never answers or approves anything.
+- Without open sessions the island has nothing to show, and the strip is back until an agent starts.
+- **+N** lists the other waiting and finished sessions; looking at the list marks nothing as seen.
+- While the island is visible, a waiting session gets no extra notice card. Ctrl+Alt+A works as before.
+
+Both stay on the primary screen, clear of the taskbar, and hide while a full-screen app is in front. Several sessions in
+tabs of one terminal or app window share that window: AgentBar brings the window to the front but cannot switch the tab.
 
 ### Command line
 
@@ -279,6 +329,7 @@ agentbar/
 │   ├── Scanner.cs              sessions, ownership, ports, memory
 │   ├── Ownership.cs            which process belongs to which session
 │   ├── Watcher.cs              background scans, idle times, settings, state
+│   ├── DockModel.cs            dock grouping, pins, session search, island and placement
 │   ├── Residues.cs             leftover candidates and their score
 │   ├── Guard.cs                what may never be closed
 │   ├── Actions.cs              plans, gentle / forced close, audit
@@ -292,6 +343,10 @@ agentbar/
 ├── src/AgentBar/               Windows app (WPF)
 │   ├── Program.cs              entry point, single instance, command-line modes
 │   ├── StripWindow.cs          the taskbar strip
+│   ├── DesktopViews.cs         owner of the optional dock, island and session list
+│   ├── AgentDockWindow.cs      the agent dock
+│   ├── StatusIslandWindow.cs   the status island
+│   ├── SessionPickerWindow.cs  the searchable session list
 │   ├── PanelWindow.cs          the overview panel
 │   ├── FlyoutWindow*.cs        side cards: sessions, idle, services, details
 │   └── ToastWindow.cs          countdown and notice cards
